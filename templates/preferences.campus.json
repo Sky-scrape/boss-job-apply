@@ -1,0 +1,58 @@
+{
+  "browser": "auto",
+  "city": "上海",
+  "city_code": "101020100",
+  "job_type": "校招",
+  "title_must_contain": "",
+  "exclude_masters_only": false,
+  "enable_intern_flags": false,
+  "daily_limit": 150,
+  "safe_daily_limit": 145,
+  "batch_size": 20,
+  "roles_per_query": 2,
+  "max_scrolls_per_query": 3,
+  "delay_min_ms": 2500,
+  "delay_max_ms": 5500,
+  "cooldown_every": 6,
+  "cooldown_min_ms": 12000,
+  "cooldown_max_ms": 22000,
+  "circuit_breaker_threshold": 5,
+  "allow_same_company_different_roles": true,
+  "send_tailored_intro": true,
+  "target_role_families": [
+    "产品经理",
+    "数据分析",
+    "商业分析",
+    "运营"
+  ],
+  "queries": [
+    "产品经理 应届生",
+    "数据分析 校招",
+    "商业分析 校招",
+    "管培生"
+  ],
+  "positive_title_keywords": [
+    "产品",
+    "数据",
+    "分析",
+    "运营",
+    "管培",
+    "校招",
+    "应届"
+  ],
+  "negative_title_keywords": [
+    "实习",
+    "销售",
+    "客服",
+    "保险",
+    "房产",
+    "兼职"
+  ],
+  "negative_jd_keywords": [
+    "无薪",
+    "培训费",
+    "押金",
+    "保证金"
+  ],
+  "skip_companies": []
+}

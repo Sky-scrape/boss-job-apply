@@ -1,0 +1,15 @@
+{
+  "name": "候选人姓名",
+  "education": "某高校 XX 专业本科/硕士，XXXX 届",
+  "availability": "可月内到岗 / 在职看机会",
+  "certifications_and_languages": [
+    "CET-6"
+  ],
+  "skills": {
+    "core": ["SQL", "Python", "Excel", "需求分析", "项目管理"]
+  },
+  "evidence": [
+    "项目一：描述你负责的核心任务、使用的工具及可量化的结果数据",
+    "项目二：描述跨团队协作或从 0 到 1 落地的产品/运营成果"
+  ]
+}

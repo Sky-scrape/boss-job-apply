@@ -1,0 +1,55 @@
+{
+  "browser": "auto",
+  "city": "深圳",
+  "city_code": "101280600",
+  "job_type": "社招",
+  "title_must_contain": "",
+  "exclude_masters_only": false,
+  "enable_intern_flags": false,
+  "daily_limit": 150,
+  "safe_daily_limit": 145,
+  "batch_size": 20,
+  "roles_per_query": 2,
+  "max_scrolls_per_query": 3,
+  "delay_min_ms": 2500,
+  "delay_max_ms": 5500,
+  "cooldown_every": 6,
+  "cooldown_min_ms": 12000,
+  "cooldown_max_ms": 22000,
+  "circuit_breaker_threshold": 5,
+  "allow_same_company_different_roles": true,
+  "send_tailored_intro": true,
+  "target_role_families": [
+    "产品经理",
+    "AI产品",
+    "数据分析"
+  ],
+  "queries": [
+    "AI产品经理",
+    "高级数据分析师",
+    "商业产品经理"
+  ],
+  "positive_title_keywords": [
+    "产品",
+    "数据",
+    "分析",
+    "AI",
+    "策略",
+    "增长"
+  ],
+  "negative_title_keywords": [
+    "实习",
+    "应届",
+    "销售",
+    "客服",
+    "外包",
+    "兼职"
+  ],
+  "negative_jd_keywords": [
+    "无薪",
+    "培训费",
+    "押金",
+    "保证金"
+  ],
+  "skip_companies": []
+}

@@ -1,0 +1,72 @@
+{
+  "browser": "auto",
+  "city": "北京",
+  "city_code": "101010100",
+  "job_type": "实习",
+  "title_must_contain": "实习",
+  "exclude_masters_only": true,
+  "enable_intern_flags": true,
+  "daily_limit": 150,
+  "safe_daily_limit": 145,
+  "batch_size": 20,
+  "roles_per_query": 2,
+  "max_scrolls_per_query": 3,
+  "delay_min_ms": 2500,
+  "delay_max_ms": 5500,
+  "cooldown_every": 6,
+  "cooldown_min_ms": 12000,
+  "cooldown_max_ms": 22000,
+  "circuit_breaker_threshold": 5,
+  "allow_same_company_different_roles": true,
+  "send_tailored_intro": true,
+  "target_role_families": [
+    "数据分析",
+    "商业分析",
+    "AI产品",
+    "产品运营",
+    "项目管理"
+  ],
+  "queries": [
+    "数据分析实习生",
+    "商业分析实习生",
+    "AI产品实习生",
+    "产品运营实习生",
+    "项目管理实习生"
+  ],
+  "positive_title_keywords": [
+    "数据分析",
+    "商业分析",
+    "AI",
+    "人工智能",
+    "产品经理",
+    "产品运营",
+    "数据运营",
+    "用户研究",
+    "项目管理",
+    "战略",
+    "增长"
+  ],
+  "negative_title_keywords": [
+    "销售",
+    "客服",
+    "保险",
+    "房产",
+    "置业",
+    "招聘",
+    "HR",
+    "行政",
+    "主播",
+    "兼职",
+    "远程"
+  ],
+  "negative_jd_keywords": [
+    "仅限硕士",
+    "硕士及以上学历",
+    "研究生及以上",
+    "无薪",
+    "培训费",
+    "押金",
+    "保证金"
+  ],
+  "skip_companies": []
+}

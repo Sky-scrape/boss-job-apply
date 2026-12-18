@@ -1,0 +1,103 @@
+---
+name: boss-job-apply
+description: Run and continue BOSS直聘 (zhipin.com) job-search and application workflows in the user's real Chromium browser (Edge or Chrome): filter roles, batch apply safely, verify delivered conversations via API, send tailored JD-specific intros, track daily limits in SQLite, and resume without duplicate job IDs. Use whenever the user mentions BOSS直聘, boss, 投简历, 海投, 招聘沟通, 继续投递, or asks to automate or audit BOSS applications.
+---
+
+# BOSS直聘批量投递 (boss-job-apply)
+
+## Scope
+
+Use this skill to:
+
+- Initialize and manage user job-search preferences and sanitized resume evidence in `state/`.
+- Launch or connect to a logged-in Chromium browser (Edge or Chrome) via CDP.
+- Search jobs on BOSS直聘, inspect full JDs, filter out hard mismatches, and apply in controlled batches.
+- Verify which applications actually reached the BOSS conversation list (`getGeekFriendList`).
+- Generate and send short JD-specific follow-up introductions with delivery ACK checks.
+- Track full job lifecycle (`discovered -> applied -> verified -> intro_queued -> intro_sent`, plus `skipped` / `rejected`) in `state/boss.db` so repeated runs never duplicate job IDs.
+- Stop immediately on user request, daily safe limit, captcha/risk control, or repeated failures.
+
+## First-Run Onboarding
+
+When `state/preferences.json` or `state/profile.json` is missing:
+
+1. Ask the user two concise questions:
+   - Target city, job type (`实习` / `校招` / `社招`), target roles, and any dealbreakers (e.g. excluded industries, degree limits, companies).
+   - A sanitized resume summary (education, graduation year or years of experience, core skills, and 2–5 quantifiable project/work highlights; never ask for phone, email, or passwords).
+2. Bootstrap the state directory with the closest preset:
+
+   ```bash
+   node scripts/boss_cli.mjs init --preset intern --city 北京
+   ```
+
+   Presets available under `templates/`: `intern`, `campus`, `experienced`.
+3. Update `state/preferences.json` and `state/profile.json` to match the user's exact goals. You do not need to look up `city_code` manually for major Chinese cities—setting `city` auto-resolves `city_code` when omitted.
+4. Run `node scripts/boss_cli.mjs doctor --offline` to validate configuration schemas.
+
+## Guardrails
+
+- Never ask for the user's password, SMS verification code, or QR login credentials. The user completes login and verification in the visible browser window.
+- Never bypass captchas, sliders, risk controls, or platform limits.
+- Prefer `preferences.browser` (`auto`, `edge`, or `chrome`). Before any BOSS action, verify `/json/version` matches the configured browser preference.
+- Do not claim an application succeeded solely because a button was clicked. Always verify via the BOSS conversation list API.
+- Count confirmed deliveries, not raw clicks. Respect `safe_daily_limit` (default `145` before BOSS's observed `150` daily cap) and stop immediately when `limit_reached` or any risk/captcha screen appears.
+- Keep batches to 15–20 jobs (`batch_size`), then verify and send tailored intros before starting the next batch.
+- Keep `state/preferences.json` as the single source of truth for search queries, positive/negative keywords, JD exclusion rules, and company blacklists. When the user changes preferences in chat, update `state/preferences.json` first before running scripts.
+- Do not store phone numbers, email addresses, passwords, cookies, or tokens in `state/` or chat output.
+
+## Workflow
+
+1. Run `node scripts/boss_cli.mjs status` (and `doctor --offline` if unsure about config) to inspect today's quota and tracked state in `state/boss.db`.
+2. Ensure the controlled browser is running on port `9333`:
+   - Run `node scripts/boss_cli.mjs launch` (auto-detects Edge/Chrome on Windows, macOS, and Linux, or attaches if port `9333` is already open).
+   - If the BOSS session is logged out, navigate to BOSS in the visible window and ask the user to log in.
+3. Optional: read the user's online BOSS resume (`https://www.zhipin.com/web/geek/resume`) only to refresh `state/profile.json` (strip all contact PII).
+4. Run `node scripts/boss_cli.mjs apply --limit 10 --dry-run` when the user wants to preview candidates first, or omit `--dry-run` to apply in a single pass.
+   - Single-pass pipeline: navigates once per query, auto-scrolls when needed, opens `.job-detail-box` to capture full JD + recruiter name, filters against `negative_jd_keywords`, and tags intern commitments (`5_days_per_week`, `6_months_commitment`) when `job_type` is `实习`.
+   - Results are written to `state/last-batch.json` and persisted to `state/boss.db`.
+5. Run `node scripts/boss_cli.mjs verify --batch state/last-batch.json`.
+   - Captures `getGeekFriendList` across scroll passes, updates `state/boss.db` (`verified`) and `state/applied-job-ids.txt`, auto-skips jobs missing after repeated verification, and exports `state/confirmed-batch.json` with full `JdText` and `Recruiter`.
+6. Read `state/confirmed-batch.json` and `state/profile.json`, generate a tailored 80–140 Chinese-character intro per job following `references/hr-intro.md`, write to `state/intro-messages.json`, and run `node scripts/boss_cli.mjs send-intros --messages state/intro-messages.json`.
+   - Keep the browser window visible during `send-intros` (BOSS redirects `/web/geek/chat` when hidden). Any unsent items remain safely queued in `state/boss.db` and `state/pending-intros.json` without overwriting prior pending items or duplicating already `intro_sent` jobs.
+7. Optionally run `node scripts/boss_cli.mjs sync-rejections` to mark conversations where HR explicitly declined as `rejected`.
+8. Report clearly to the user:
+   - Newly confirmed delivered jobs and any soft commitment flags (`5_days_per_week`, `6_months_commitment`).
+   - Tailored intros `SENT` vs. `pending` (`intro_queued`).
+   - Missed/skipped/rejected jobs and reason.
+   - Today's quota usage (`account_total` / `safe_limit` / `daily_limit`) and total confirmed count tracked by the skill.
+   - Any stop condition hit (`DAILY_LIMIT_REACHED`, `CAPTCHA_OR_RISK`, `CIRCUIT_BREAKER`, `CHAT_HIDDEN`).
+
+## CLI Commands
+
+Primary cross-platform CLI (requires Node.js >= 22.5, zero third-party npm dependencies):
+
+```bash
+node scripts/boss_cli.mjs launch [--port 9333] [--browser auto|edge|chrome]
+node scripts/boss_cli.mjs init [--preset intern|campus|experienced] [--city 北京] [--force]
+node scripts/boss_cli.mjs doctor [--port 9333] [--offline]
+node scripts/boss_cli.mjs status
+node scripts/boss_cli.mjs apply [--limit 20] [--dry-run] [--port 9333] [--tab <id>]
+node scripts/boss_cli.mjs verify [--batch state/last-batch.json] [--scroll-passes 2]
+node scripts/boss_cli.mjs send-intros [--messages state/intro-messages.json] [--dry-run]
+node scripts/boss_cli.mjs sync-rejections [--scroll-passes 3]
+node scripts/boss_cli.mjs lint-repo
+```
+
+Windows PowerShell wrappers remain available under `scripts/` (`doctor.ps1`, `apply_dynamic.ps1`, `verify_delivered.ps1`, `send_intro_messages.ps1`).
+
+## State & Data Layout
+
+All user-specific runtime data lives inside `state/` (ignored by `.gitignore`; override location via `BOSS_SKILL_STATE_DIR`):
+
+- `state/boss.db`: SQLite single source of truth (`jobs`, `daily_stats`, `runs` tables).
+- `state/preferences.json`: search queries, city, browser preference, keyword rules, JD exclusions, throttling, and safe daily limits.
+- `state/profile.json`: non-PII candidate resume highlights used for tailored intros.
+- `state/last-batch.json` & `state/confirmed-batch.json`: latest batch and verified deliveries with full JD & recruiter info.
+- `state/intro-messages.json`, `state/pending-intros.json`, `state/intro-send-log.json`: intro queue and send logs.
+- `state/applied-job-ids.txt`, `state/skip-job-ids.txt`, `state/daily-status.json`: compatibility exports synced automatically from `state/boss.db`.
+
+## References
+
+- `references/boss-workflow.md`: CDP browser launch, BOSS URLs, DOM selectors, conversation API verification, and failure troubleshooting.
+- `references/job-matching.md`: preset matching guidelines, exclusion strategies, and soft commitment flags.
+- `references/hr-intro.md`: structure, rules, and templates for 80–140 Chinese-character job-specific introductions.

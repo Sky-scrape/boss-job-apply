@@ -1,0 +1,136 @@
+# boss-job-apply
+
+一个用于 **BOSS直聘（zhipin.com）** 批量投递的跨平台 AI Agent Skill（零第三方 npm 依赖，基于 Node.js 原生 `WebSocket` CDP + `node:sqlite`）：在用户真实登录的浏览器中完成岗位搜索、完整 JD 预筛、批量发起沟通、会话列表接口核验、个性化招呼语生成与发送，以及全生命周期防重与风控止损。
+
+## 核心特性
+
+- **零第三方依赖 & 跨平台**：仅需 Node.js >= 22.5，支持 Windows / macOS / Linux，可自动探测并拉起 Microsoft Edge 或 Google Chrome 调试会话。
+- **SQLite 单库状态机（`state/boss.db`）**：统一追踪 `discovered → applied → verified → intro_queued → intro_sent` 与 `skipped / rejected` 状态，彻底杜绝重复投递和重复发招呼语。
+- **单轮遍历 + 投前 JD 过滤**：每个关键词单次导航并支持自动滚动加载，当场抓取完整 JD 与招聘者姓名，先过滤再点击“立即沟通”。
+- **接口级真实送达核验**：通过监听 `/wapi/zprelation/friend/getGeekFriendList.json` 确认实际进入会话列表的岗位 ID，而不是盲信前端按钮提示。
+- **工业级防风控保护**：安全水位提前止损（默认 `145/150`）、随机抖动延迟、周期长休、连续失败指数退避与熔断器（Circuit Breaker），以及滑块/登录态/每日上限实时拦截。
+- **隐私与仓库隔离**：个人配置、简历证据与数据库全部存放在被 `.gitignore` 忽略的 `state/` 目录（支持环境变量 `BOSS_SKILL_STATE_DIR` 外置），内置 `lint-repo` 防泄露扫描与离线单元测试。
+
+## 环境要求
+
+- Node.js `>= 22.5.0`（使用了内置 `node:sqlite` 与原生 `WebSocket`/`fetch`）
+- Microsoft Edge 或 Google Chrome（需在受控窗口内自行扫码/登录 BOSS 直聘）
+
+> 本工具不保存密码或 Cookie，不绕过验证码、滑块或平台风控。请合理控制投递频率并遵守平台使用规范。
+
+## 快速开始
+
+### 1. 初始化个人配置与简历证据
+
+根据求职阶段选择预设模板（`intern` 实习 / `campus` 校招 / `experienced` 社招）并指定城市：
+
+```bash
+node scripts/boss_cli.mjs init --preset intern --city 北京
+```
+
+该命令会在 `state/` 下生成：
+- `state/preferences.json`：城市、搜索词、正负向关键词、JD 排除词、批大小与安全日限额。
+- `state/profile.json`：脱敏简历证据（不含手机号/邮箱），用于生成岗位定制介绍。
+
+然后运行离线体检确认配置格式和浏览器可执行文件：
+
+```bash
+node scripts/boss_cli.mjs doctor --offline
+```
+
+### 2. 启动受控浏览器并登录
+
+```bash
+node scripts/boss_cli.mjs launch
+```
+
+在弹出的独立浏览器窗口中完成 BOSS 直聘登录，然后检查连接状态：
+
+```bash
+node scripts/boss_cli.mjs doctor
+```
+
+### 3. 完整投递工作流
+
+```bash
+# 1) 试跑选岗（不点击立即沟通，抓取完整 JD 写入 state/last-batch.json）
+node scripts/boss_cli.mjs apply --limit 10 --dry-run
+
+# 2) 批量发起沟通（默认读取 preferences.batch_size）
+node scripts/boss_cli.mjs apply --limit 20
+
+# 3) 核验实际进入会话列表的岗位，导出 state/confirmed-batch.json
+node scripts/boss_cli.mjs verify --batch state/last-batch.json
+
+# 4) 根据 confirmed-batch.json 与 profile.json 生成 state/intro-messages.json 后发送定制介绍
+node scripts/boss_cli.mjs send-intros --messages state/intro-messages.json --dry-run
+node scripts/boss_cli.mjs send-intros --messages state/intro-messages.json
+
+# 5) 可选：扫描聊天列表，将明确拒绝的岗位同步为 rejected
+node scripts/boss_cli.mjs sync-rejections
+
+# 6) 随时查看状态汇总
+node scripts/boss_cli.mjs status
+```
+
+Windows 用户也可继续使用 `scripts/` 下的兼容封装（`doctor.ps1`、`apply_dynamic.ps1`、`verify_delivered.ps1`、`send_intro_messages.ps1`）。
+
+## 目录结构
+
+```text
+boss-job-apply/
+├── SKILL.md                      # Agent 技能指令入口
+├── README.md
+├── package.json
+├── LICENSE
+├── .gitignore                    # 默认忽略 state/ 与本地数据库
+├── templates/                    # 通用配置预设与简历模板（无个人隐私）
+│   ├── preferences.intern.json
+│   ├── preferences.campus.json
+│   ├── preferences.experienced.json
+│   └── profile.example.json
+├── references/
+│   ├── boss-workflow.md          # CDP 调试、DOM 选择器与排障说明
+│   ├── job-matching.md           # 匹配与过滤规则说明
+│   └── hr-intro.md               # 80–140 字定制介绍规范
+├── scripts/
+│   ├── boss_cli.mjs              # 跨平台主 CLI
+│   ├── lib/
+│   │   ├── boss.mjs              # 搜索、JD 解析、筛选、聊天发送逻辑
+│   │   ├── cdp.mjs               # 原生 WebSocket CDP 客户端与浏览器探测
+│   │   └── store.mjs             # SQLite 状态机、配置校验与城市码映射
+│   ├── doctor.ps1                # Windows PowerShell 封装
+│   ├── apply_dynamic.ps1
+│   ├── verify_delivered.ps1
+│   └── send_intro_messages.ps1
+└── tests/                        # 离线 Fixture 契约测试与单元测试
+    ├── fixtures/
+    └── boss.test.mjs
+```
+
+## 开发与自检
+
+```bash
+# 运行离线单元测试与 DOM/API Fixture 契约测试
+npm test
+
+# 扫描公开文件是否误含用户路径、手机号或邮箱
+npm run lint-repo
+```
+
+## 常用配置说明（`state/preferences.json`）
+
+| 字段 | 含义 |
+| --- | --- |
+| `browser` | 浏览器偏好：`auto`（自动识别 Edge/Chrome）、`edge` 或 `chrome` |
+| `city` / `city_code` | 目标城市名与代码；常见城市填中文名即可自动映射 `city_code` |
+| `job_type` / `title_must_contain` | 岗位类型（`实习` / `校招` / `社招`）与标题强制包含词（非实习建议留空） |
+| `exclude_masters_only` | 是否排除卡片要求硕士且未提本科的岗位（仅本科生建议设 `true`） |
+| `enable_intern_flags` | 当 `job_type` 为 `实习` 时是否标注 `5_days_per_week`、`6_months_commitment` |
+| `queries` | 搜索关键词列表 |
+| `positive_title_keywords` / `negative_title_keywords` | 标题正向命中词与负向排除词 |
+| `negative_jd_keywords` | 投前根据完整 JD 正文触发的硬过滤词 |
+| `skip_companies` | 不投递的公司名单 |
+| `batch_size` / `roles_per_query` | 每批数量与每个搜索词最多选取数量 |
+| `daily_limit` / `safe_daily_limit` | 平台日上限（默认 150）与提前止损水位（默认 145） |
+| `circuit_breaker_threshold` | 连续失败达到该次数后自动熔断暂停（默认 5） |

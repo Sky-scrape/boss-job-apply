@@ -1,0 +1,11 @@
+# Personal runtime state, resume profile, preferences, and browser profiles
+state/
+*.db
+*.db-shm
+*.db-wal
+node_modules/
+.DS_Store
+Thumbs.db
+
+# Local tool hook state
+.mimosa/

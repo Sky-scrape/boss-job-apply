@@ -1,0 +1,36 @@
+{
+  "cards": [
+    {
+      "title": "数据分析实习生",
+      "company": "星辰数科",
+      "href": "https://www.zhipin.com/job_detail/abc123job01.html?ka=search_list_1",
+      "salary": "200-260元/天",
+      "text": "数据分析实习生 | 200-260元/天 | 4天/周 | 3个月 | 本科 | 星辰数科 | 上海"
+    },
+    {
+      "title": "商业分析实习生",
+      "company": "星河智能",
+      "href": "https://www.zhipin.com/job_detail/abc123job02.html",
+      "salary": "250-300元/天",
+      "text": "商业分析实习生 | 250-300元/天 | 5天/周 | 6个月 | 硕士 | 星河智能 | 北京"
+    },
+    {
+      "title": "大客户销售实习生",
+      "company": "云海科技",
+      "href": "https://www.zhipin.com/job_detail/abc123job03.html",
+      "salary": "150-200元/天",
+      "text": "大客户销售实习生 | 本科 | 云海科技"
+    },
+    {
+      "title": "AI产品经理",
+      "company": "未来实验室",
+      "href": "https://www.zhipin.com/job_detail/abc123job04.html",
+      "salary": "25-35K",
+      "text": "AI产品经理 | 25-35K | 3-5年 | 硕士 | 未来实验室 | 深圳"
+    }
+  ],
+  "rawDetailSamples": {
+    "recruiterRaw": "王女士\n刚刚活跃",
+    "jdRaw": "举报\n微信扫码分享\n职位描述\n\n岗位职责：\n1. 负责核心指标看板搭建与SQL清洗。\n2. 配合业务团队完成专题分析。\n\n任职要求：\n1. 熟练使用 SQL、Python。\n2. 保证每周至少出勤5天，实习6个月以上。\n\n王女士\n刚刚活跃\n星辰数科 · 招聘专员\n去App\n与BOSS随时沟通\n工作地址\n北京市海淀区\n点击查看地图\n查看更多信息"
+  }
+}
