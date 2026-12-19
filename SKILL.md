@@ -24,14 +24,16 @@ When `state/preferences.json` or `state/profile.json` is missing:
 1. Ask the user two concise questions:
    - Target city, job type (`实习` / `校招` / `社招`), target roles, and any dealbreakers (e.g. excluded industries, degree limits, companies).
    - A sanitized resume summary (education, graduation year or years of experience, core skills, and 2–5 quantifiable project/work highlights; never ask for phone, email, or passwords).
-2. Bootstrap the state directory with the closest preset:
+2. Bootstrap the state directory with an explicit preset, city, and target queries:
 
    ```bash
-   node scripts/boss_cli.mjs init --preset intern --city 北京
+   node scripts/boss_cli.mjs init --preset intern --city "<目标城市>" --queries "<岗位关键词1>,<岗位关键词2>"
    ```
 
-   Presets available under `templates/`: `intern`, `campus`, `experienced`.
-3. Update `state/preferences.json` and `state/profile.json` to match the user's exact goals. You do not need to look up `city_code` manually for major Chinese cities—setting `city` auto-resolves `city_code` when omitted.
+   - `--preset`, `--city`, and `--queries` are all required; `init` never falls back to a default city or example search terms.
+   - Presets available under `templates/`: `intern`, `campus`, `experienced`.
+   - For cities not in the built-in mapping, pass `--city-code <BOSS城市码>` explicitly; unknown city names fail with the supported list instead of silently defaulting.
+3. Update `state/preferences.json` and `state/profile.json` to match the user's exact goals.
 4. Run `node scripts/boss_cli.mjs doctor --offline` to validate configuration schemas.
 
 ## Guardrails
@@ -77,7 +79,7 @@ Primary cross-platform CLI (requires Node.js >= 22.5, zero third-party npm depen
 
 ```bash
 node scripts/boss_cli.mjs launch [--port 9333] [--browser auto|edge|chrome]
-node scripts/boss_cli.mjs init [--preset intern|campus|experienced] [--city 北京] [--force]
+node scripts/boss_cli.mjs init --preset <intern|campus|experienced> --city <城市> --queries "<关键词1,关键词2>" [--city-code <BOSS城市码>] [--force]
 node scripts/boss_cli.mjs doctor [--port 9333] [--offline]
 node scripts/boss_cli.mjs status
 node scripts/boss_cli.mjs apply [--limit 20] [--dry-run] [--port 9333] [--tab <id>]

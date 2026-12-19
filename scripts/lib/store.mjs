@@ -57,7 +57,15 @@ export function resolveCityCode(city, explicitCode = '') {
     return String(explicitCode).trim();
   }
   const clean = String(city || '').replace(/市$/, '').trim();
-  return CITY_CODES[clean] || CITY_CODES['北京'];
+  if (!clean) return '';
+  const code = CITY_CODES[clean];
+  if (!code) {
+    throw new Error(
+      `Unknown city "${city}". Supported cities: ${Object.keys(CITY_CODES).join(', ')}. ` +
+        'For other cities, pass an explicit BOSS city code with --city-code.'
+    );
+  }
+  return code;
 }
 
 export function localDateString(date = new Date()) {
@@ -100,7 +108,7 @@ export function readLines(filePath) {
 export function loadPreferences(prefsPath = PREFERENCES_PATH) {
   const defaults = {
     browser: 'auto',
-    city: '北京',
+    city: '',
     city_code: '',
     job_type: '实习',
     title_must_contain: '',
@@ -139,7 +147,7 @@ export function validatePreferences(prefs) {
     return { valid: false, errors: ['preferences.json is missing or invalid JSON'], warnings };
   }
   if (!String(prefs.city || '').trim()) {
-    errors.push('city must be a non-empty string');
+    errors.push('city must be a non-empty string; run init with --city <城市>');
   }
   if (!/^\d{6,12}$/.test(String(prefs.city_code || ''))) {
     errors.push(`city_code "${prefs.city_code}" is invalid; set a valid BOSS city_code or supported Chinese city name`);

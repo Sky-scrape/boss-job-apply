@@ -1,7 +1,7 @@
 {
   "browser": "auto",
-  "city": "上海",
-  "city_code": "101020100",
+  "city": "",
+  "city_code": "",
   "job_type": "校招",
   "title_must_contain": "",
   "exclude_masters_only": false,

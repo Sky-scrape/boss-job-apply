@@ -88,10 +88,27 @@ async function cmdLaunch(opts) {
 }
 
 async function cmdInit(opts) {
-  const preset = String(opts.preset || 'intern').toLowerCase();
   const validPresets = ['intern', 'campus', 'experienced'];
+  const usage =
+    'Usage: node scripts/boss_cli.mjs init --preset <intern|campus|experienced> --city <城市> ' +
+    '--queries "关键词1,关键词2" [--city-code <BOSS城市码>] [--force]';
+  const preset = String(opts.preset || '').toLowerCase();
+  if (!preset) {
+    throw new Error(`Missing --preset. ${usage}`);
+  }
   if (!validPresets.includes(preset)) {
     throw new Error(`Invalid preset "${preset}". Use one of: ${validPresets.join(', ')}`);
+  }
+  const city = String(opts.city || '').trim();
+  if (!city) {
+    throw new Error(`Missing --city. ${usage}`);
+  }
+  const queryList = String(opts.queries || '')
+    .split(/[,，]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (queryList.length === 0) {
+    throw new Error(`Missing --queries; list at least one target search query. ${usage}`);
   }
 
   const force = Boolean(opts.force);
@@ -103,10 +120,13 @@ async function cmdInit(opts) {
     throw new Error(`Missing template files under ${TEMPLATES_DIR}`);
   }
 
-  if (opts.city) {
-    tplPrefs.city = String(opts.city).trim();
-    tplPrefs.city_code = resolveCityCode(tplPrefs.city);
+  tplPrefs.city = city;
+  const explicitCityCode = String(opts['city-code'] || '').trim();
+  if (explicitCityCode && !/^\d{6,12}$/.test(explicitCityCode)) {
+    throw new Error(`Invalid --city-code "${explicitCityCode}"; expected a 6-12 digit BOSS city code.`);
   }
+  tplPrefs.city_code = resolveCityCode(city, explicitCityCode);
+  tplPrefs.queries = queryList;
 
   const created = [];
   if (force || !fs.existsSync(PREFERENCES_PATH)) {
@@ -130,11 +150,22 @@ async function cmdInit(opts) {
       {
         ok: true,
         preset,
-        city: tplPrefs.city,
+        job_type: tplPrefs.job_type,
+        city,
         city_code: tplPrefs.city_code,
+        queries: tplPrefs.queries,
         stateDir: STATE_DIR,
         written: created,
-        note: created.length === 0 ? 'Files already exist; pass --force to overwrite.' : 'Review and customize state/preferences.json and state/profile.json before applying.'
+        profile_placeholder: created.includes(PROFILE_PATH),
+        note:
+          created.length === 0
+            ? 'Files already exist; pass --force to overwrite.'
+            : 'Review state/preferences.json and state/profile.json before applying.',
+        required_next_steps: [
+          'Replace state/profile.json placeholder with sanitized resume evidence (no phone/email/password).',
+          'Review filters, batch size, and daily limits in state/preferences.json.',
+          'Run node scripts/boss_cli.mjs doctor --offline to validate the configuration.'
+        ]
       },
       null,
       2

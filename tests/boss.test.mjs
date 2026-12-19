@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,6 +35,35 @@ test('resolveCityCode maps Chinese city names and preserves explicit codes', () 
   assert.equal(resolveCityCode('深圳'), '101280600');
   assert.equal(resolveCityCode('杭州'), '101210100');
   assert.equal(resolveCityCode('未知城市', '101990100'), '101990100');
+  assert.throws(() => resolveCityCode('未知城市'), /Unknown city/);
+});
+
+test('init requires explicit preset, city, and queries', () => {
+  const cli = path.join(__dirname, '..', 'scripts', 'boss_cli.mjs');
+  const res = spawnSync(process.execPath, [cli, 'init'], { encoding: 'utf8' });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /--preset/);
+  assert.match(res.stderr, /--city/);
+  assert.match(res.stderr, /--queries/);
+});
+
+test('init writes explicit city and queries without falling back to Beijing', () => {
+  const cli = path.join(__dirname, '..', 'scripts', 'boss_cli.mjs');
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'boss-init-'));
+  try {
+    const res = spawnSync(
+      process.execPath,
+      [cli, 'init', '--preset', 'intern', '--city', '杭州', '--queries', '数据分析实习生,商业分析实习生'],
+      { encoding: 'utf8', env: { ...process.env, BOSS_SKILL_STATE_DIR: stateDir } }
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const prefs = JSON.parse(fs.readFileSync(path.join(stateDir, 'preferences.json'), 'utf8'));
+    assert.equal(prefs.city, '杭州');
+    assert.equal(prefs.city_code, '101210100');
+    assert.deepEqual(prefs.queries, ['数据分析实习生', '商业分析实习生']);
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
 });
 
 test('extractJobIdFromHref strips .html and query string', () => {

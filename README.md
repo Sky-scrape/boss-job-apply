@@ -22,11 +22,13 @@
 
 ### 1. 初始化个人配置与简历证据
 
-根据求职阶段选择预设模板（`intern` 实习 / `campus` 校招 / `experienced` 社招）并指定城市：
+根据求职阶段选择预设模板（`intern` 实习 / `campus` 校招 / `experienced` 社招），并必须明确指定目标城市和搜索关键词（`init` 不会使用默认城市或示例搜索词）：
 
 ```bash
-node scripts/boss_cli.mjs init --preset intern --city 北京
+node scripts/boss_cli.mjs init --preset intern --city "<目标城市>" --queries "<岗位关键词1>,<岗位关键词2>"
 ```
+
+- `--preset`、`--city`、`--queries` 均为必填；城市不在内置映射表中时需额外传 `--city-code <BOSS城市码>`，未知城市会直接报错而不会回退到北京。
 
 该命令会在 `state/` 下生成：
 - `state/preferences.json`：城市、搜索词、正负向关键词、JD 排除词、批大小与安全日限额。
@@ -123,7 +125,7 @@ npm run lint-repo
 | 字段 | 含义 |
 | --- | --- |
 | `browser` | 浏览器偏好：`auto`（自动识别 Edge/Chrome）、`edge` 或 `chrome` |
-| `city` / `city_code` | 目标城市名与代码；常见城市填中文名即可自动映射 `city_code` |
+| `city` / `city_code` | 目标城市名与代码；内置城市名自动映射 `city_code`，其他城市需显式提供 `city_code` |
 | `job_type` / `title_must_contain` | 岗位类型（`实习` / `校招` / `社招`）与标题强制包含词（非实习建议留空） |
 | `exclude_masters_only` | 是否排除卡片要求硕士且未提本科的岗位（仅本科生建议设 `true`） |
 | `enable_intern_flags` | 当 `job_type` 为 `实习` 时是否标注 `5_days_per_week`、`6_months_commitment` |
