@@ -290,7 +290,7 @@ export async function selectConversationInChat(session, { company, recruiter, ti
       recruiter: String(recruiter || '').trim(),
       title: String(title || '').trim()
     });
-    return session.evaluate(`(() => {
+    const pos = await session.evaluate(`(() => {
       const { company, recruiter, title } = ${params};
       const items = [...document.querySelectorAll('li.friend-content, .friend-content, .user-list li, [role="listitem"]')];
       let best = null;
@@ -307,18 +307,34 @@ export async function selectConversationInChat(session, { company, recruiter, ti
           best = el;
         }
       }
-      if (!best || bestScore < 4) return false;
-      best.scrollIntoView({ block: 'center', behavior: 'instant' });
-      best.click();
-      return true;
+      if (!best || bestScore < 4) return null;
+      best.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      const rect = best.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     })()`);
+    if (!pos) return false;
+    await session.send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: pos.x,
+      y: pos.y,
+      button: 'left',
+      clickCount: 1
+    });
+    await session.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: pos.x,
+      y: pos.y,
+      button: 'left',
+      clickCount: 1
+    });
+    return true;
   };
 
   let clicked = await findAndClick();
   if (!clicked && company) {
     const compLit = JSON.stringify(String(company));
     await session.evaluate(`(() => {
-      const input = document.querySelector('input[placeholder*="搜索30天内"], input[placeholder*="搜索"]');
+      const input = document.querySelector('input.boss-search-input, input[placeholder*="搜索30天内"]');
       if (!input) return false;
       input.focus();
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
@@ -340,39 +356,108 @@ export async function selectConversationInChat(session, { company, recruiter, ti
   return hasInput ? { opened: true, reason: '' } : { opened: false, reason: 'CHAT_OPEN_FAILED' };
 }
 
-export async function sendChatMessage(session, message) {
+export async function hasSentIntroMessage(session, message) {
   const msgLit = JSON.stringify(String(message || ''));
-  const insertRes = await session.evaluate(`(() => {
-    const input = document.querySelector('#chat-input');
-    if (!input) return 'NO_INPUT';
-    input.focus();
-    document.execCommand('selectAll', false, null);
-    const ok = document.execCommand('insertText', false, ${msgLit});
-    if (!ok) {
-      input.innerText = ${msgLit};
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+  return session.evaluate(`(() => {
+    const normalize = (value) => String(value || '')
+      .replace(/\\s+/g, '')
+      .replace(/[，。！？、；：,.!?;:]/g, '');
+    const target = normalize(${msgLit});
+    if (!target) return false;
+    const nodes = [...document.querySelectorAll('.message-item.item-myself .message-content, .message-item.item-myself')];
+    for (const node of nodes) {
+      const text = normalize(node.innerText || '');
+      if (text && text.includes(target)) return true;
     }
-    const btn = document.querySelector('button.btn-send');
-    if (!btn) return 'NO_SEND_BUTTON';
-    return btn.disabled ? 'INSERTED_DISABLED' : 'INSERTED';
+    return false;
   })()`);
+}
 
-  if (insertRes !== 'INSERTED') {
-    return { sent: false, status: String(insertRes || 'INSERT_FAILED') };
-  }
+export async function sendChatMessage(session, message) {
+  const inputPos = await session.evaluate(`(() => {
+    const input = document.querySelector('#chat-input');
+    if (!input) return null;
+    input.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    input.focus();
+    const rect = input.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })()`);
+  if (!inputPos) return { sent: false, status: 'NO_INPUT' };
+
+  await session.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: inputPos.x,
+    y: inputPos.y,
+    button: 'left',
+    clickCount: 1
+  });
+  await session.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: inputPos.x,
+    y: inputPos.y,
+    button: 'left',
+    clickCount: 1
+  });
+  await session.send('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'a',
+    code: 'KeyA',
+    windowsVirtualKeyCode: 65,
+    nativeVirtualKeyCode: 65,
+    modifiers: 2
+  });
+  await session.send('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'a',
+    code: 'KeyA',
+    windowsVirtualKeyCode: 65,
+    nativeVirtualKeyCode: 65,
+    modifiers: 2
+  });
+  await session.send('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'Backspace',
+    code: 'Backspace',
+    windowsVirtualKeyCode: 8,
+    nativeVirtualKeyCode: 8
+  });
+  await session.send('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'Backspace',
+    code: 'Backspace',
+    windowsVirtualKeyCode: 8,
+    nativeVirtualKeyCode: 8
+  });
+  await session.send('Input.insertText', { text: String(message || '') });
 
   await sleep(300);
-  const clickRes = await session.evaluate(`(() => {
+  const insertState = await session.evaluate(`(() => {
+    const input = document.querySelector('#chat-input');
     const btn = document.querySelector('button.btn-send');
-    if (!btn) return 'NO_SEND_BUTTON';
-    if (btn.disabled) return 'SEND_DISABLED';
-    btn.click();
-    return 'CLICKED';
+    return {
+      text: input ? (input.innerText || '').trim() : '',
+      hasButton: Boolean(btn),
+      enabled: Boolean(btn) && !btn.disabled && !String(btn.className || '').includes('disabled')
+    };
   })()`);
+  if (!insertState.hasButton) return { sent: false, status: 'NO_SEND_BUTTON' };
+  if (!insertState.enabled) return { sent: false, status: 'INSERTED_DISABLED' };
+  if (!insertState.text) return { sent: false, status: 'INSERT_FAILED' };
 
-  if (clickRes !== 'CLICKED') {
-    return { sent: false, status: String(clickRes || 'SEND_FAILED') };
-  }
+  await session.send('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'Enter',
+    code: 'Enter',
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13
+  });
+  await session.send('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'Enter',
+    code: 'Enter',
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13
+  });
 
   await sleep(800);
   const snippetLit = JSON.stringify(String(message || '').slice(0, 16));

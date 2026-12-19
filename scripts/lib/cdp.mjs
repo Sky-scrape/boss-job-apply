@@ -150,6 +150,8 @@ export async function launchBrowser({
   const args = [
     `--user-data-dir=${effectiveProfile}`,
     `--remote-debugging-port=${port}`,
+    '--disable-sync',
+    '--disable-extensions',
     '--no-first-run',
     '--no-default-browser-check',
     '--new-window',
@@ -384,7 +386,6 @@ export async function connectBrowserSession(port = 9333, preferredTabId = '', { 
   const target = await resolveTarget(port, preferredTabId);
   const session = new CdpSession(target.webSocketDebuggerUrl);
   await session.connect();
-  await session.send('Runtime.enable');
   return { session, target, version };
 }
 

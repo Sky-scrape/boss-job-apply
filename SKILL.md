@@ -38,8 +38,10 @@ When `state/preferences.json` or `state/profile.json` is missing:
 
 - Never ask for the user's password, SMS verification code, or QR login credentials. The user completes login and verification in the visible browser window.
 - Never bypass captchas, sliders, risk controls, or platform limits.
+- Never steal focus or make the browser topmost with OS-level APIs or commands (`SetForegroundWindow`, `SwitchToThisWindow`, `SetWindowPos` with `HWND_TOPMOST`, `ShowWindow`, `AppActivate`, `xdotool windowactivate`, `osascript activate`, etc.). If `send-intros` returns `CHAT_HIDDEN`, stop and ask the user to bring the controlled browser window to the foreground.
 - Prefer `preferences.browser` (`auto`, `edge`, or `chrome`). Before any BOSS action, verify `/json/version` matches the configured browser preference.
 - Do not claim an application succeeded solely because a button was clicked. Always verify via the BOSS conversation list API.
+- Before sending any intro, inspect the opened conversation's existing self-sent messages. If the same normalized message already exists, mark it `intro_sent` and skip with `SKIP_ALREADY_IN_CHAT`; never send a duplicate.
 - Count confirmed deliveries, not raw clicks. Respect `safe_daily_limit` (default `145` before BOSS's observed `150` daily cap) and stop immediately when `limit_reached` or any risk/captcha screen appears.
 - Keep batches to 15–20 jobs (`batch_size`), then verify and send tailored intros before starting the next batch.
 - Keep `state/preferences.json` as the single source of truth for search queries, positive/negative keywords, JD exclusion rules, and company blacklists. When the user changes preferences in chat, update `state/preferences.json` first before running scripts.
@@ -58,7 +60,9 @@ When `state/preferences.json` or `state/profile.json` is missing:
 5. Run `node scripts/boss_cli.mjs verify --batch state/last-batch.json`.
    - Captures `getGeekFriendList` across scroll passes, updates `state/boss.db` (`verified`) and `state/applied-job-ids.txt`, auto-skips jobs missing after repeated verification, and exports `state/confirmed-batch.json` with full `JdText` and `Recruiter`.
 6. Read `state/confirmed-batch.json` and `state/profile.json`, generate a tailored 80–140 Chinese-character intro per job following `references/hr-intro.md`, write to `state/intro-messages.json`, and run `node scripts/boss_cli.mjs send-intros --messages state/intro-messages.json`.
+   - Before typing each intro, the CLI checks the opened conversation's sent-message history for the same normalized text and skips it with `SKIP_ALREADY_IN_CHAT` if already present.
    - Keep the browser window visible during `send-intros` (BOSS redirects `/web/geek/chat` when hidden). Any unsent items remain safely queued in `state/boss.db` and `state/pending-intros.json` without overwriting prior pending items or duplicating already `intro_sent` jobs.
+   - If `CHAT_HIDDEN` is returned, do not auto-focus, bring-to-front, or topmost the window. Stop and ask the user to make the controlled browser window visible, then resume from the queue.
 7. Optionally run `node scripts/boss_cli.mjs sync-rejections` to mark conversations where HR explicitly declined as `rejected`.
 8. Report clearly to the user:
    - Newly confirmed delivered jobs and any soft commitment flags (`5_days_per_week`, `6_months_commitment`).

@@ -46,6 +46,7 @@ import {
   evaluateCard,
   evaluateJd,
   fetchFriendList,
+  hasSentIntroMessage,
   isRejectionMessage,
   scrapeSearchCards,
   scrollSearchList,
@@ -154,6 +155,7 @@ async function cmdLintRepo() {
   function walk(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (skipDirs.has(entry.name)) continue;
+      if (entry.name.startsWith('.')) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(full);
@@ -792,6 +794,21 @@ async function cmdSendIntros(opts) {
         if (consecutiveFailures >= breakerThreshold) {
           stopReason = `CIRCUIT_BREAKER:${consecutiveFailures}_consecutive_failures`;
           break;
+        }
+        continue;
+      }
+
+      const alreadySent = await hasSentIntroMessage(session, row.intro_message);
+      if (alreadySent) {
+        consecutiveFailures = 0;
+        log.push({ Company: row.company, Title: row.title, Fragment: row.job_id, Status: 'SKIP_ALREADY_IN_CHAT' });
+        if (!dryRun) {
+          upsertJob(db, {
+            ...row,
+            status: 'intro_sent',
+            intro_error: '',
+            intro_sent_at: row.intro_sent_at || nowIso()
+          });
         }
         continue;
       }

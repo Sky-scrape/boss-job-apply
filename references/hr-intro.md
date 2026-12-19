@@ -49,7 +49,9 @@
    ```
 4. 幂等与队列保护：
    - 脚本在 `state/boss.db` 中按 `job_id` 记录状态；已标记 `intro_sent` 的岗位会自动跳过（`SKIP_ALREADY_SENT`），不会重复骚扰同一 HR。
+   - 每次输入消息前，脚本会读取当前会话中自己已发送的消息并做规范化比对；若相同开场白已存在，自动标记 `intro_sent` 并跳过（`SKIP_ALREADY_IN_CHAT`）。
    - 窗口隐藏（`CHAT_HIDDEN`）、会话未找到或发送后未通过 ACK 校验的条目会保留在 `intro_queued`（同时同步至 `state/pending-intros.json`），后续可直接运行 `node scripts/boss_cli.mjs send-intros` 重试队列，**不会覆盖丢失历史待发记录**。
+   - 遇到 `CHAT_HIDDEN` 时只停止并等待用户把专用浏览器窗口切回可见；严禁使用任何 OS 级抢焦点、置前或置顶调用，也不得自动循环重试。
 
 `state/intro-messages.json` 格式示例：
 
