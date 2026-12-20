@@ -125,6 +125,7 @@ export function loadPreferences(prefsPath = PREFERENCES_PATH) {
     cooldown_min_ms: 12000,
     cooldown_max_ms: 22000,
     circuit_breaker_threshold: 5,
+    max_intro_retries: 3,
     allow_same_company_different_roles: true,
     send_tailored_intro: true,
     target_role_families: [],
@@ -136,7 +137,11 @@ export function loadPreferences(prefsPath = PREFERENCES_PATH) {
   };
   const loaded = readJsonSafe(prefsPath, {});
   const merged = { ...defaults, ...(loaded || {}) };
-  merged.city_code = resolveCityCode(merged.city, merged.city_code);
+  try {
+    merged.city_code = resolveCityCode(merged.city, merged.city_code);
+  } catch {
+    merged.city_code = String(merged.city_code || '').trim();
+  }
   return merged;
 }
 
@@ -186,11 +191,14 @@ export function validateProfile(profile) {
     warnings.push('evidence array is empty; tailored HR intros work best with 2-5 concrete achievements');
   }
   const raw = JSON.stringify(profile);
-  if (/1[3-9]\d{9}/.test(raw)) {
-    warnings.push('profile.json appears to contain a mobile phone number; remove PII before sharing');
+  if (/(?<!\d)1[3-9]\d{9}(?!\d)/.test(raw)) {
+    errors.push('profile.json appears to contain a mobile phone number; remove all PII before saving');
   }
   if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(raw)) {
-    warnings.push('profile.json appears to contain an email address; remove PII before sharing');
+    errors.push('profile.json appears to contain an email address; remove all PII before saving');
+  }
+  if (/(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)/.test(raw)) {
+    errors.push('profile.json appears to contain an ID card number; remove all PII before saving');
   }
   return { valid: errors.length === 0, errors, warnings };
 }
@@ -336,7 +344,7 @@ export function getDailyStatus(db, date = localDateString()) {
   const prefs = loadPreferences();
   const row = db.prepare('SELECT * FROM daily_stats WHERE date = ?').get(date);
   const totalConfirmed = db
-    .prepare("SELECT COUNT(*) AS cnt FROM jobs WHERE status IN ('verified', 'intro_queued', 'intro_sent')")
+    .prepare("SELECT COUNT(*) AS cnt FROM jobs WHERE status IN ('verified', 'intro_queued', 'intro_sent', 'intro_failed')")
     .get().cnt;
 
   if (row) {
@@ -396,9 +404,16 @@ export function saveDailyStatus(db, status) {
 
 export function getKnownExcludedIds(db) {
   const rows = db
-    .prepare("SELECT job_id FROM jobs WHERE status IN ('applied', 'verified', 'intro_queued', 'intro_sent', 'skipped', 'rejected')")
+    .prepare("SELECT job_id FROM jobs WHERE status IN ('applied', 'verified', 'intro_queued', 'intro_sent', 'intro_failed', 'skipped', 'rejected')")
     .all();
   return new Set(rows.map((r) => r.job_id));
+}
+
+export function getKnownAppliedCompanies(db) {
+  const rows = db
+    .prepare("SELECT DISTINCT company FROM jobs WHERE company != '' AND status IN ('applied', 'verified', 'intro_queued', 'intro_sent', 'intro_failed', 'rejected')")
+    .all();
+  return new Set(rows.map((r) => String(r.company || '').trim().toLowerCase()).filter(Boolean));
 }
 
 export function upsertJob(db, job) {
@@ -462,7 +477,7 @@ export function recordRun(db, action, startedAt, stopReason, summary) {
 
 export function syncCompatibilityFiles(db, date = localDateString()) {
   const verifiedIds = db
-    .prepare("SELECT job_id FROM jobs WHERE status IN ('verified', 'intro_queued', 'intro_sent') ORDER BY created_at ASC")
+    .prepare("SELECT job_id FROM jobs WHERE status IN ('verified', 'intro_queued', 'intro_sent', 'intro_failed') ORDER BY created_at ASC")
     .all()
     .map((r) => r.job_id);
   fs.writeFileSync(APPLIED_TXT_PATH, verifiedIds.join('\n') + (verifiedIds.length ? '\n' : ''), 'utf8');

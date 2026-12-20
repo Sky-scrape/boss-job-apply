@@ -72,13 +72,14 @@ export async function scrollSearchList(session) {
   return { before: Number(before || 0), after: Number(after || 0) };
 }
 
-export function evaluateCard(card, prefs, knownExcludedIds, seenKeys) {
+export function evaluateCard(card, prefs, knownExcludedIds, seenKeys, knownCompanies = null) {
   const company = String(card?.company || '').trim();
   const title = String(card?.title || '').trim();
   const href = String(card?.href || '').trim();
   const text = String(card?.text || '').trim();
   const jobId = extractJobIdFromHref(href);
   const key = `${company}|${title}`;
+  const companyLower = company.toLowerCase();
 
   if (!company || !title || !jobId) {
     return { ok: false, reason: 'missing_fields' };
@@ -89,9 +90,15 @@ export function evaluateCard(card, prefs, knownExcludedIds, seenKeys) {
   if (seenKeys && seenKeys.has(key)) {
     return { ok: false, reason: 'duplicate_key' };
   }
+  if (prefs?.allow_same_company_different_roles === false && knownCompanies && knownCompanies.has(companyLower)) {
+    return { ok: false, reason: 'same_company_excluded' };
+  }
   const skipCompanies = Array.isArray(prefs?.skip_companies) ? prefs.skip_companies : [];
-  if (skipCompanies.includes(company)) {
-    return { ok: false, reason: 'skip_company' };
+  for (const sc of skipCompanies) {
+    const s = String(sc || '').trim();
+    if (s && companyLower.includes(s.toLowerCase())) {
+      return { ok: false, reason: 'skip_company' };
+    }
   }
   const mustContain = String(prefs?.title_must_contain || '').trim();
   if (mustContain && !title.includes(mustContain)) {
@@ -146,8 +153,16 @@ export function cleanJdText(raw, recruiter = '') {
   return text.replace(/\n{3,}/g, '\n\n').trim();
 }
 
-export async function clickCardAndReadDetail(session, jobId) {
+export async function clickCardAndReadDetail(session, jobId, expectedTitle = '') {
   const idLiteral = JSON.stringify(String(jobId));
+  const prevSnapshot = await session.evaluate(`(() => {
+    const box = document.querySelector('.job-detail-box');
+    if (!box) return '';
+    const titleEl = box.querySelector('.job-name, .name, h1, h2');
+    const jdEl = box.querySelector('.job-detail-body .desc, .desc, .job-sec-text');
+    return (titleEl ? titleEl.innerText.trim() : '') + '|' + (jdEl ? jdEl.innerText.trim().slice(0, 80) : '');
+  })()`);
+
   const clickRes = await session.evaluate(`(() => {
     const id = ${idLiteral};
     const link = [...document.querySelectorAll('a[href*="/job_detail/"]')].find(a => (a.href || '').includes(id));
@@ -161,25 +176,41 @@ export async function clickCardAndReadDetail(session, jobId) {
     return { status: clickRes || 'JOB_NOT_FOUND', buttonText: '', salary: '', recruiter: '', recruiterTitle: '', jdText: '' };
   }
 
-  await sleep(1600);
+  const expectedPrefix = String(expectedTitle || '').trim().slice(0, 10);
+  let detail = null;
+  await sleep(600);
+  for (let attempt = 0; attempt < 12; attempt++) {
+    detail = await session.evaluate(`(() => {
+      const box = document.querySelector('.job-detail-box');
+      if (!box) return { status: 'NO_DETAIL_PANE', detailTitle: '', buttonText: '', salary: '', recruiter: '', recruiterTitle: '', jdText: '' };
+      const titleEl = box.querySelector('.job-name, .name, h1, h2');
+      const btn = box.querySelector('.op-btn-chat');
+      const jdEl = box.querySelector('.job-detail-body .desc, .desc, .job-sec-text') || box.querySelector('.job-detail-body');
+      const salaryEl = box.querySelector('.job-salary, .salary');
+      const recruiterEl = box.querySelector('.job-boss-info .name, .boss-name, .boss-info-attr');
+      const recruiterTitleEl = box.querySelector('.job-boss-info .boss-info-attr, .boss-info-attr');
+      const jdRaw = jdEl ? jdEl.innerText.trim() : box.innerText.trim();
+      return {
+        status: 'OK',
+        detailTitle: titleEl ? titleEl.innerText.trim() : '',
+        snapshot: (titleEl ? titleEl.innerText.trim() : '') + '|' + jdRaw.slice(0, 80),
+        buttonText: btn ? btn.innerText.trim() : '',
+        salary: salaryEl ? salaryEl.innerText.trim() : '',
+        recruiter: recruiterEl ? recruiterEl.innerText.trim() : '',
+        recruiterTitle: recruiterTitleEl ? recruiterTitleEl.innerText.trim() : '',
+        jdText: jdRaw
+      };
+    })()`);
 
-  const detail = await session.evaluate(`(() => {
-    const box = document.querySelector('.job-detail-box');
-    if (!box) return { status: 'NO_DETAIL_PANE', buttonText: '', salary: '', recruiter: '', recruiterTitle: '', jdText: '' };
-    const btn = box.querySelector('.op-btn-chat');
-    const jdEl = box.querySelector('.job-detail-body .desc, .desc, .job-sec-text') || box.querySelector('.job-detail-body');
-    const salaryEl = box.querySelector('.job-salary, .salary');
-    const recruiterEl = box.querySelector('.job-boss-info .name, .boss-name, .boss-info-attr');
-    const recruiterTitleEl = box.querySelector('.job-boss-info .boss-info-attr, .boss-info-attr');
-    return {
-      status: 'OK',
-      buttonText: btn ? btn.innerText.trim() : '',
-      salary: salaryEl ? salaryEl.innerText.trim() : '',
-      recruiter: recruiterEl ? recruiterEl.innerText.trim() : '',
-      recruiterTitle: recruiterTitleEl ? recruiterTitleEl.innerText.trim() : '',
-      jdText: jdEl ? jdEl.innerText.trim() : box.innerText.trim()
-    };
-  })()`);
+    if (detail && detail.status === 'OK') {
+      const titleMatched = expectedPrefix && String(detail.detailTitle || '').includes(expectedPrefix);
+      const changed = !prevSnapshot || detail.snapshot !== prevSnapshot;
+      if (titleMatched || (changed && detail.jdText)) {
+        break;
+      }
+    }
+    await sleep(250);
+  }
 
   if (!detail) {
     return { status: 'NO_DETAIL_PANE', buttonText: '', salary: '', recruiter: '', recruiterTitle: '', jdText: '' };
@@ -245,6 +276,14 @@ export async function fetchFriendList(session, { scrollPasses = 2 } = {}) {
   const capture = await session.startNetworkCapture('getGeekFriendList');
   try {
     await session.navigate('https://www.zhipin.com/web/geek/chat', 2800);
+    const vis = await session.evaluate('document.visibilityState');
+    if (vis !== 'visible') {
+      return {
+        blocked: true,
+        block: { blocked: true, code: 'CHAT_HIDDEN', detail: 'chat_window_not_visible' },
+        friends: []
+      };
+    }
     const block = await detectPageBlock(session);
     if (block.blocked) {
       return { blocked: true, block, friends: [] };
@@ -284,6 +323,18 @@ export async function fetchFriendList(session, { scrollPasses = 2 } = {}) {
 }
 
 export async function selectConversationInChat(session, { company, recruiter, title }) {
+  const clearSearchInput = async () => {
+    await session.evaluate(`(() => {
+      const input = document.querySelector('input.boss-search-input, input[placeholder*="搜索30天内"]');
+      if (!input || !input.value) return false;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      if (setter) setter.call(input, '');
+      else input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+  };
+
   const findAndClick = async () => {
     const params = JSON.stringify({
       company: String(company || '').trim(),
@@ -293,6 +344,11 @@ export async function selectConversationInChat(session, { company, recruiter, ti
     const pos = await session.evaluate(`(() => {
       const { company, recruiter, title } = ${params};
       const items = [...document.querySelectorAll('li.friend-content, .friend-content, .user-list li, [role="listitem"]')];
+      let companyMatches = 0;
+      for (const el of items) {
+        const txt = (el.innerText || '').trim();
+        if (company && txt.includes(company)) companyMatches++;
+      }
       let best = null;
       let bestScore = 0;
       for (const el of items) {
@@ -307,10 +363,11 @@ export async function selectConversationInChat(session, { company, recruiter, ti
           best = el;
         }
       }
-      if (!best || bestScore < 4) return null;
+      const minScore = companyMatches > 1 && (recruiter || title) ? 6 : 4;
+      if (!best || bestScore < minScore) return null;
       best.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       const rect = best.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, bestScore };
     })()`);
     if (!pos) return false;
     await session.send('Input.dispatchMouseEvent', {
@@ -330,10 +387,11 @@ export async function selectConversationInChat(session, { company, recruiter, ti
     return true;
   };
 
+  let usedSearch = false;
   let clicked = await findAndClick();
   if (!clicked && company) {
     const compLit = JSON.stringify(String(company));
-    await session.evaluate(`(() => {
+    usedSearch = await session.evaluate(`(() => {
       const input = document.querySelector('input.boss-search-input, input[placeholder*="搜索30天内"]');
       if (!input) return false;
       input.focus();
@@ -343,17 +401,35 @@ export async function selectConversationInChat(session, { company, recruiter, ti
       input.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
     })()`);
-    await sleep(1100);
-    clicked = await findAndClick();
+    if (usedSearch) {
+      await sleep(1100);
+      clicked = await findAndClick();
+    }
   }
 
   if (!clicked) {
+    if (usedSearch) await clearSearchInput();
     return { opened: false, reason: 'CONVERSATION_NOT_FOUND' };
   }
 
   await sleep(1000);
-  const hasInput = await session.evaluate(`!!document.querySelector('#chat-input')`);
-  return hasInput ? { opened: true, reason: '' } : { opened: false, reason: 'CHAT_OPEN_FAILED' };
+  if (usedSearch) {
+    await clearSearchInput();
+  }
+
+  const check = await session.evaluate(`(() => {
+    const hasInput = !!document.querySelector('#chat-input');
+    const header = document.querySelector('.chat-conversation .top-info, .conversation-hd, .base-info, .position-content');
+    return { hasInput, headerText: header ? (header.innerText || '').trim() : '' };
+  })()`);
+
+  if (!check?.hasInput) {
+    return { opened: false, reason: 'CHAT_OPEN_FAILED' };
+  }
+  if (check.headerText && recruiter && !check.headerText.includes(recruiter) && company && !check.headerText.includes(company)) {
+    return { opened: false, reason: 'CONVERSATION_MISMATCH' };
+  }
+  return { opened: true, reason: '' };
 }
 
 export async function hasSentIntroMessage(session, message) {
@@ -398,13 +474,14 @@ export async function sendChatMessage(session, message) {
     button: 'left',
     clickCount: 1
   });
+  const selectAllModifiers = process.platform === 'darwin' ? 4 : 2;
   await session.send('Input.dispatchKeyEvent', {
     type: 'keyDown',
     key: 'a',
     code: 'KeyA',
     windowsVirtualKeyCode: 65,
     nativeVirtualKeyCode: 65,
-    modifiers: 2
+    modifiers: selectAllModifiers
   });
   await session.send('Input.dispatchKeyEvent', {
     type: 'keyUp',
@@ -412,7 +489,7 @@ export async function sendChatMessage(session, message) {
     code: 'KeyA',
     windowsVirtualKeyCode: 65,
     nativeVirtualKeyCode: 65,
-    modifiers: 2
+    modifiers: selectAllModifiers
   });
   await session.send('Input.dispatchKeyEvent', {
     type: 'keyDown',
@@ -459,15 +536,19 @@ export async function sendChatMessage(session, message) {
     nativeVirtualKeyCode: 13
   });
 
-  await sleep(800);
   const snippetLit = JSON.stringify(String(message || '').slice(0, 16));
-  const acked = await session.evaluate(`(() => {
-    const input = document.querySelector('#chat-input');
-    const inputCleared = !input || !(input.innerText || input.value || '').trim();
-    const chatArea = document.querySelector('.chat-message, .message-content, .chat-record');
-    const snippetFound = chatArea ? (chatArea.innerText || '').includes(${snippetLit}) : false;
-    return inputCleared || snippetFound;
-  })()`);
+  let acked = false;
+  for (let i = 0; i < 5; i++) {
+    await sleep(400);
+    acked = await session.evaluate(`(() => {
+      const input = document.querySelector('#chat-input');
+      const inputCleared = !input || !(input.innerText || input.value || '').trim();
+      const chatArea = document.querySelector('.chat-message, .message-content, .chat-record');
+      const snippetFound = chatArea ? (chatArea.innerText || '').includes(${snippetLit}) : false;
+      return inputCleared || snippetFound;
+    })()`);
+    if (acked) break;
+  }
 
   return acked ? { sent: true, status: 'SENT' } : { sent: false, status: 'ACK_FAILED' };
 }
@@ -476,4 +557,17 @@ export function isRejectionMessage(text) {
   const s = String(text || '').trim();
   if (!s) return false;
   return /不太合适|不合适|暂不匹配|不太匹配|已招满|岗位已关闭|停止招聘|暂不符合|遗憾.*不|感谢投递.*暂不|目前暂无合适/.test(s);
+}
+
+export function classifyConversationMessage(text) {
+  const s = String(text || '').trim();
+  if (!s) return 'empty';
+  if (isRejectionMessage(s)) return 'rejected';
+  if (/约个?面试|安排面试|面试时间|腾讯会议|飞书会议|线上面试|视频面试|初面|复面|一面|二面|简历通过|进入面试/.test(s)) {
+    return 'interview_invite';
+  }
+  if (/附件简历|发一份简历|发份简历|发我一份简历|发个简历|简历发|看下简历|加个?微信|方便留个微信|留一下联系方式|方便发.*简历/.test(s)) {
+    return 'resume_request';
+  }
+  return 'other';
 }

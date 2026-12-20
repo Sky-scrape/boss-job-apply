@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  classifyConversationMessage,
   cleanJdText,
   cleanRecruiterName,
   evaluateCard,
@@ -17,7 +18,9 @@ import {
 import { discoverBrowserBinary } from '../scripts/lib/cdp.mjs';
 import {
   getDailyStatus,
+  getKnownAppliedCompanies,
   getKnownExcludedIds,
+  loadPreferences,
   openStore,
   resolveCityCode,
   saveDailyStatus,
@@ -47,23 +50,32 @@ test('init requires explicit preset, city, and queries', () => {
   assert.match(res.stderr, /--queries/);
 });
 
-test('init writes explicit city and queries without falling back to Beijing', () => {
+test('init writes explicit city and queries and resets positive_title_keywords', () => {
   const cli = path.join(__dirname, '..', 'scripts', 'boss_cli.mjs');
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'boss-init-'));
   try {
     const res = spawnSync(
       process.execPath,
-      [cli, 'init', '--preset', 'intern', '--city', '杭州', '--queries', '数据分析实习生,商业分析实习生'],
+      [cli, 'init', '--preset', 'intern', '--city', '杭州', '--queries', '前端开发实习生,全栈实习生'],
       { encoding: 'utf8', env: { ...process.env, BOSS_SKILL_STATE_DIR: stateDir } }
     );
     assert.equal(res.status, 0, res.stderr);
     const prefs = JSON.parse(fs.readFileSync(path.join(stateDir, 'preferences.json'), 'utf8'));
     assert.equal(prefs.city, '杭州');
     assert.equal(prefs.city_code, '101210100');
-    assert.deepEqual(prefs.queries, ['数据分析实习生', '商业分析实习生']);
+    assert.deepEqual(prefs.queries, ['前端开发实习生', '全栈实习生']);
+    assert.deepEqual(prefs.positive_title_keywords, []);
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
+});
+
+test('CLI --help exits cleanly with command list', () => {
+  const cli = path.join(__dirname, '..', 'scripts', 'boss_cli.mjs');
+  const res = spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /inbox/);
+  assert.match(res.stdout, /--pending-only/);
 });
 
 test('extractJobIdFromHref strips .html and query string', () => {
@@ -144,22 +156,62 @@ test('cleanRecruiterName, cleanJdText, and evaluateJd clean noise and tag intern
   assert.equal(blockedJd.reason, 'negative_jd:仅限2027届');
 });
 
-test('isRejectionMessage identifies explicit declines without false positives', () => {
+test('isRejectionMessage and classifyConversationMessage categorize HR replies', () => {
   assert.equal(isRejectionMessage('不好意思，您的背景暂不匹配该岗位'), true);
   assert.equal(isRejectionMessage('该岗位已招满，感谢关注'), true);
   assert.equal(isRejectionMessage('您好，方便发一份附件简历吗？'), false);
+
+  assert.equal(classifyConversationMessage('您好，方便发一份附件简历吗？'), 'resume_request');
+  assert.equal(classifyConversationMessage('简历通过了，明天下午方便约个腾讯会议一面吗？'), 'interview_invite');
+  assert.equal(classifyConversationMessage('不好意思，目前暂无合适岗位'), 'rejected');
+  assert.equal(classifyConversationMessage('好的收到'), 'other');
 });
 
-test('validatePreferences and validateProfile catch invalid config and PII', () => {
+test('evaluateCard enforces substring skip_companies and allow_same_company_different_roles=false', () => {
+  const prefs = {
+    title_must_contain: '实习',
+    allow_same_company_different_roles: false,
+    positive_title_keywords: [],
+    negative_title_keywords: [],
+    skip_companies: ['星辰']
+  };
+  const knownCompanies = new Set(['已投公司']);
+  const rSkip = evaluateCard(fixture.cards[0], prefs, new Set(), new Set(), knownCompanies);
+  assert.equal(rSkip.ok, false);
+  assert.equal(rSkip.reason, 'skip_company');
+
+  const sameCompanyCard = { ...fixture.cards[0], company: '已投公司' };
+  const rSame = evaluateCard(sameCompanyCard, { ...prefs, skip_companies: [] }, new Set(), new Set(), knownCompanies);
+  assert.equal(rSame.ok, false);
+  assert.equal(rSame.reason, 'same_company_excluded');
+});
+
+test('validatePreferences, loadPreferences fallback, and strict PII validation in validateProfile', () => {
   const badPrefs = validatePreferences({ city: '', city_code: 'abc', queries: [], daily_limit: 100, safe_daily_limit: 120, browser: 'safari' });
   assert.equal(badPrefs.valid, false);
   assert.ok(badPrefs.errors.length >= 4);
 
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'boss-prefs-'));
+  try {
+    const badPath = path.join(tmpDir, 'preferences.json');
+    fs.writeFileSync(badPath, JSON.stringify({ city: '不存在城市', queries: ['测试'] }), 'utf8');
+    const loaded = loadPreferences(badPath);
+    assert.equal(loaded.city, '不存在城市');
+    assert.equal(validatePreferences(loaded).valid, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
   const fakePhone = '138' + '00138000';
   const fakeEmail = 'user' + '@example.com';
-  const piiProfile = validateProfile({ education: '本科', evidence: [`${fakePhone} ${fakeEmail}`] });
-  assert.equal(piiProfile.valid, true);
-  assert.equal(piiProfile.warnings.length, 2);
+  const fakeId = '110101' + '19990101' + '123X';
+  const piiProfile = validateProfile({ education: '本科', evidence: [`${fakePhone} ${fakeEmail} ${fakeId}`] });
+  assert.equal(piiProfile.valid, false);
+  assert.equal(piiProfile.errors.length, 3);
+
+  // 13-digit timestamp should not trigger mobile phone PII false positive
+  const cleanProfile = validateProfile({ education: '本科', evidence: ['处理 1700000000000 条日志'] });
+  assert.equal(cleanProfile.valid, true);
 });
 
 test('SQLite store maintains idempotency, platform column, and non-destructive intro queue', () => {

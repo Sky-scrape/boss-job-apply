@@ -22,6 +22,8 @@
 
 ### 1. 初始化个人配置与简历证据
 
+首次初始化时，先让用户**上传简历文件**（PDF / Word / Markdown / 纯文本），由 AI 读取正文、剥离手机号/邮箱/身份证等 PII 后填入 `state/profile.json`（扫描件无文字层时改为让用户粘贴文本）。简历中缺失的必备信息（目标城市、求职类型、目标岗位、毕业时间/经验等）再针对缺口向用户提问；简历里的技能与量化成果也会用于后续生成岗位定制开场白。
+
 根据求职阶段选择预设模板（`intern` 实习 / `campus` 校招 / `experienced` 社招），并必须明确指定目标城市和搜索关键词（`init` 不会使用默认城市或示例搜索词）：
 
 ```bash
@@ -32,7 +34,7 @@ node scripts/boss_cli.mjs init --preset intern --city "<目标城市>" --queries
 
 该命令会在 `state/` 下生成：
 - `state/preferences.json`：城市、搜索词、正负向关键词、JD 排除词、批大小与安全日限额。
-- `state/profile.json`：脱敏简历证据（不含手机号/邮箱），用于生成岗位定制介绍。
+- `state/profile.json`：脱敏简历证据（不含手机号/邮箱），由上传的简历提取，用于生成岗位定制介绍。
 
 然后运行离线体检确认配置格式和浏览器可执行文件：
 
@@ -67,12 +69,15 @@ node scripts/boss_cli.mjs verify --batch state/last-batch.json
 # 4) 根据 confirmed-batch.json 与 profile.json 生成 state/intro-messages.json 后发送定制介绍
 node scripts/boss_cli.mjs send-intros --messages state/intro-messages.json --dry-run
 node scripts/boss_cli.mjs send-intros --messages state/intro-messages.json
+# 仅补发历史 pending 队列：
+node scripts/boss_cli.mjs send-intros --pending-only
 
-# 5) 可选：扫描聊天列表，将明确拒绝的岗位同步为 rejected
-node scripts/boss_cli.mjs sync-rejections
+# 5) 可选：扫描聊天列表，汇总 HR 约面试/要简历会话并同步拒信为 rejected
+node scripts/boss_cli.mjs inbox --sync-rejections
 
-# 6) 随时查看状态汇总
+# 6) 随时查看状态汇总或帮助
 node scripts/boss_cli.mjs status
+node scripts/boss_cli.mjs --help
 ```
 
 Windows 用户也可继续使用 `scripts/` 下的兼容封装（`doctor.ps1`、`apply_dynamic.ps1`、`verify_delivered.ps1`、`send_intro_messages.ps1`）。

@@ -13,6 +13,7 @@ import {
   STATE_DIR,
   TEMPLATES_DIR,
   getDailyStatus,
+  getKnownAppliedCompanies,
   getKnownExcludedIds,
   getStatusSummary,
   loadPreferences,
@@ -40,6 +41,7 @@ import {
   listTargets
 } from './lib/cdp.mjs';
 import {
+  classifyConversationMessage,
   clickApplyButton,
   clickCardAndReadDetail,
   detectPageBlock,
@@ -127,6 +129,8 @@ async function cmdInit(opts) {
   }
   tplPrefs.city_code = resolveCityCode(city, explicitCityCode);
   tplPrefs.queries = queryList;
+  tplPrefs.target_role_families = queryList;
+  tplPrefs.positive_title_keywords = [];
 
   const created = [];
   if (force || !fs.existsSync(PREFERENCES_PATH)) {
@@ -162,8 +166,8 @@ async function cmdInit(opts) {
             ? 'Files already exist; pass --force to overwrite.'
             : 'Review state/preferences.json and state/profile.json before applying.',
         required_next_steps: [
-          'Replace state/profile.json placeholder with sanitized resume evidence (no phone/email/password).',
-          'Review filters, batch size, and daily limits in state/preferences.json.',
+          'Upload your resume (PDF/Word/Markdown/text); the agent extracts it and writes sanitized evidence into state/profile.json (no phone/email/ID/password).',
+          'Optionally refine positive_title_keywords, negative_title_keywords, and negative_jd_keywords in state/preferences.json for your target roles.',
           'Run node scripts/boss_cli.mjs doctor --offline to validate the configuration.'
         ]
       },
@@ -180,6 +184,7 @@ async function cmdLintRepo() {
     { name: 'windows_user_path', regex: /[A-Za-z]:\\Users\\[^\\\s"'`]+/g },
     { name: 'macos_user_path', regex: /\/Users\/[^/\s"'`]+/g },
     { name: 'mobile_phone', regex: /(?<!\d)1[3-9]\d{9}(?!\d)/g },
+    { name: 'id_card', regex: /(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)/g },
     { name: 'email_address', regex: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g }
   ];
 
@@ -190,7 +195,7 @@ async function cmdLintRepo() {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(full);
-      } else if (/\.(md|mjs|js|ps1|json|txt)$/i.test(entry.name)) {
+      } else if (/\.(md|mjs|js|ps1|sh|json|txt)$/i.test(entry.name)) {
         if (full.endsWith(path.join('scripts', 'boss_cli.mjs'))) continue;
         const content = fs.readFileSync(full, 'utf8');
         const rel = path.relative(SKILL_ROOT, full);
@@ -367,12 +372,19 @@ async function cmdApply(opts) {
     session = conn.session;
 
     const knownExcludedIds = getKnownExcludedIds(db);
+    const knownCompanies = getKnownAppliedCompanies(db);
     const seenKeys = new Set();
     const batchResults = [];
     const perQuery = Number(prefs.roles_per_query || 2);
     const maxScrolls = Number(prefs.max_scrolls_per_query || 3);
     const breakerThreshold = Number(prefs.circuit_breaker_threshold || 5);
     const cooldownEvery = Number(prefs.cooldown_every || 6);
+    const filterStats = {
+      cardsSeen: 0,
+      cardFiltered: {},
+      jdSkipped: 0,
+      alreadyContacted: 0
+    };
 
     let consecutiveFailures = 0;
     let clickedCount = 0;
@@ -408,12 +420,17 @@ async function cmdApply(opts) {
           if (batchResults.length >= effectiveLimit || querySelected >= perQuery) break;
           if (stopReason !== 'COMPLETED') break;
 
-          const evalRes = evaluateCard(card, prefs, knownExcludedIds, seenKeys);
-          if (!evalRes.ok) continue;
+          filterStats.cardsSeen++;
+          const evalRes = evaluateCard(card, prefs, knownExcludedIds, seenKeys, knownCompanies);
+          if (!evalRes.ok) {
+            const bucket = String(evalRes.reason || 'unknown').split(':')[0];
+            filterStats.cardFiltered[bucket] = (filterStats.cardFiltered[bucket] || 0) + 1;
+            continue;
+          }
           if (triedInQuery.has(evalRes.jobId)) continue;
           triedInQuery.add(evalRes.jobId);
 
-          const detail = await clickCardAndReadDetail(session, evalRes.jobId);
+          const detail = await clickCardAndReadDetail(session, evalRes.jobId, evalRes.title);
           const postClickBlock = await detectPageBlock(session);
           if (postClickBlock.blocked) {
             stopReason = `${postClickBlock.code}:${postClickBlock.detail}`;
@@ -451,6 +468,8 @@ async function cmdApply(opts) {
               status: 'verified'
             });
             knownExcludedIds.add(evalRes.jobId);
+            knownCompanies.add(evalRes.company.toLowerCase());
+            filterStats.alreadyContacted++;
             console.log(`ALREADY_CONTACTED\t${evalRes.company}\t${evalRes.title}`);
             continue;
           }
@@ -472,12 +491,14 @@ async function cmdApply(opts) {
               skip_reason: jdCheck.reason
             });
             knownExcludedIds.add(evalRes.jobId);
+            filterStats.jdSkipped++;
             console.log(`SKIPPED_JD\t${evalRes.company}\t${evalRes.title}\t${jdCheck.reason}`);
             continue;
           }
 
           seenKeys.add(evalRes.key);
           knownExcludedIds.add(evalRes.jobId);
+          knownCompanies.add(evalRes.company.toLowerCase());
           consecutiveFailures = 0;
 
           const record = {
@@ -580,10 +601,12 @@ async function cmdApply(opts) {
       dryRun,
       selected: batchResults.length,
       clicked: clickedCount,
+      filterStats,
       outputFile
     });
     syncCompatibilityFiles(db, today);
 
+    console.log(`FilterStats=${JSON.stringify(filterStats)}`);
     console.log(`Selected=${batchResults.length} Clicked=${clickedCount} DryRun=${dryRun} StopReason=${stopReason}`);
   } finally {
     if (session) await session.close();
@@ -722,12 +745,20 @@ async function cmdSendIntros(opts) {
   const port = Number(opts.port || 9333);
   const tab = String(opts.tab || '');
   const dryRun = Boolean(opts['dry-run']);
-  const messagesFile = opts.messages ? path.resolve(opts.messages) : INTRO_MESSAGES_PATH;
+  const pendingOnly = Boolean(opts['pending-only']);
+  const includePending = Boolean(opts['include-pending']);
+  const explicitMessages = Boolean(opts.messages);
+  const messagesFile = explicitMessages ? path.resolve(opts.messages) : INTRO_MESSAGES_PATH;
   const prefs = loadPreferences();
   const browserPref = String(opts.browser || prefs.browser || 'auto');
+  const maxIntroRetries = Math.max(1, Number(prefs.max_intro_retries || 3));
 
-  const raw = readJsonSafe(messagesFile, []);
-  const incoming = Array.isArray(raw) ? raw : [raw].filter(Boolean);
+  const incoming = pendingOnly
+    ? []
+    : (() => {
+        const raw = readJsonSafe(messagesFile, []);
+        return Array.isArray(raw) ? raw : [raw].filter(Boolean);
+      })();
 
   const db = openStore();
   let session = null;
@@ -764,9 +795,14 @@ async function cmdSendIntros(opts) {
       targetIds.push(effectiveId);
     }
 
-    const queueRows = targetIds.length > 0
-      ? targetIds.map((id) => db.prepare('SELECT * FROM jobs WHERE job_id = ?').get(id)).filter(Boolean)
-      : db.prepare("SELECT * FROM jobs WHERE status = 'intro_queued' AND intro_message != '' ORDER BY updated_at ASC").all();
+    let queueRows;
+    if (explicitMessages && !includePending && targetIds.length > 0) {
+      queueRows = targetIds.map((id) => db.prepare('SELECT * FROM jobs WHERE job_id = ?').get(id)).filter(Boolean);
+    } else {
+      queueRows = db
+        .prepare("SELECT * FROM jobs WHERE status = 'intro_queued' AND intro_message != '' ORDER BY updated_at ASC")
+        .all();
+    }
 
     if (queueRows.length === 0) {
       console.log('No queued intro messages to send.');
@@ -801,7 +837,7 @@ async function cmdSendIntros(opts) {
           ...row,
           status: 'intro_queued',
           intro_error: 'CHAT_HIDDEN',
-          retry_count: Number(row.retry_count || 0) + 1
+          retry_count: Number(row.retry_count || 0)
         });
         stopReason = 'CHAT_HIDDEN';
         break;
@@ -815,12 +851,19 @@ async function cmdSendIntros(opts) {
 
       if (!sel.opened) {
         consecutiveFailures++;
-        log.push({ Company: row.company, Title: row.title, Fragment: row.job_id, Status: sel.reason });
+        const nextRetries = Number(row.retry_count || 0) + 1;
+        const nextStatus = nextRetries >= maxIntroRetries ? 'intro_failed' : 'intro_queued';
+        log.push({
+          Company: row.company,
+          Title: row.title,
+          Fragment: row.job_id,
+          Status: nextStatus === 'intro_failed' ? `${sel.reason}(FAILED)` : sel.reason
+        });
         upsertJob(db, {
           ...row,
-          status: 'intro_queued',
+          status: nextStatus,
           intro_error: sel.reason,
-          retry_count: Number(row.retry_count || 0) + 1
+          retry_count: nextRetries
         });
         if (consecutiveFailures >= breakerThreshold) {
           stopReason = `CIRCUIT_BREAKER:${consecutiveFailures}_consecutive_failures`;
@@ -864,12 +907,19 @@ async function cmdSendIntros(opts) {
         await jitterSleep(prefs.delay_min_ms, prefs.delay_max_ms);
       } else {
         consecutiveFailures++;
-        log.push({ Company: row.company, Title: row.title, Fragment: row.job_id, Status: sendRes.status });
+        const nextRetries = Number(row.retry_count || 0) + 1;
+        const nextStatus = nextRetries >= maxIntroRetries ? 'intro_failed' : 'intro_queued';
+        log.push({
+          Company: row.company,
+          Title: row.title,
+          Fragment: row.job_id,
+          Status: nextStatus === 'intro_failed' ? `${sendRes.status}(FAILED)` : sendRes.status
+        });
         upsertJob(db, {
           ...row,
-          status: 'intro_queued',
+          status: nextStatus,
           intro_error: sendRes.status,
-          retry_count: Number(row.retry_count || 0) + 1
+          retry_count: nextRetries
         });
         if (consecutiveFailures >= breakerThreshold) {
           stopReason = `CIRCUIT_BREAKER:${consecutiveFailures}_consecutive_failures`;
@@ -887,7 +937,7 @@ async function cmdSendIntros(opts) {
     syncCompatibilityFiles(db);
 
     for (const entry of log) {
-      console.log(`${pad(entry.Status, 22)} ${entry.Company}\t${entry.Title}`);
+      console.log(`${pad(entry.Status, 26)} ${entry.Company}\t${entry.Title}`);
     }
     console.log(`Sent=${sentCount} Attempted=${log.length} DryRun=${dryRun} StopReason=${stopReason}`);
   } finally {
@@ -948,8 +998,123 @@ async function cmdSyncRejections(opts) {
   }
 }
 
+async function cmdInbox(opts) {
+  const startedAt = nowIso();
+  const port = Number(opts.port || 9333);
+  const tab = String(opts.tab || '');
+  const scrollPasses = Number(opts['scroll-passes'] || 3);
+  const syncRejections = Boolean(opts['sync-rejections']);
+  const prefs = loadPreferences();
+  const browserPref = String(opts.browser || prefs.browser || 'auto');
+
+  const db = openStore();
+  let session = null;
+  try {
+    migrateLegacyState(db);
+    const conn = await connectBrowserSession(port, tab, { browser: browserPref });
+    session = conn.session;
+
+    const { blocked, block, friends } = await fetchFriendList(session, { scrollPasses });
+    if (blocked) {
+      console.log(`STOPPED: ${block.code}:${block.detail}`);
+      recordRun(db, 'inbox', startedAt, `${block.code}:${block.detail}`, { scanned: 0 });
+      return;
+    }
+
+    const interviewInvites = [];
+    const resumeRequests = [];
+    const rejected = [];
+
+    for (const f of friends) {
+      const lastMsg = String(f.lastMsg || '').trim();
+      const jobId = String(f.encryptJobId || '').trim();
+      const kind = classifyConversationMessage(lastMsg);
+      const entry = {
+        company: f.brandName || '',
+        recruiter: f.name || '',
+        jobId,
+        unreadCount: Number(f.unreadMsgCount || 0),
+        lastMsg
+      };
+      if (kind === 'interview_invite') {
+        interviewInvites.push(entry);
+      } else if (kind === 'resume_request') {
+        resumeRequests.push(entry);
+      } else if (kind === 'rejected') {
+        rejected.push(entry);
+        if (syncRejections && jobId) {
+          const existing = db.prepare('SELECT * FROM jobs WHERE job_id = ?').get(jobId);
+          upsertJob(db, {
+            job_id: jobId,
+            company: f.brandName || existing?.company || '',
+            title: existing?.title || '',
+            recruiter: f.name || existing?.recruiter || '',
+            status: 'rejected',
+            skip_reason: `hr_rejected:${lastMsg.slice(0, 40)}`
+          });
+        }
+      }
+    }
+
+    recordRun(db, 'inbox', startedAt, 'COMPLETED', {
+      scanned: friends.length,
+      interviewInvites: interviewInvites.length,
+      resumeRequests: resumeRequests.length,
+      rejected: rejected.length,
+      syncRejections
+    });
+    if (syncRejections) syncCompatibilityFiles(db);
+
+    console.log(
+      JSON.stringify(
+        {
+          scanned: friends.length,
+          interviewInvites,
+          resumeRequests,
+          rejectedCount: rejected.length,
+          syncedRejections: syncRejections
+        },
+        null,
+        2
+      )
+    );
+  } finally {
+    if (session) await session.close();
+    db.close();
+  }
+}
+
+function cmdHelp() {
+  console.log(
+    [
+      'BOSS直聘 (boss-job-apply) CLI',
+      '',
+      'Usage: node scripts/boss_cli.mjs <command> [options]',
+      '',
+      'Commands:',
+      '  launch [--port 9333] [--browser auto|edge|chrome] [--profile <dir>]',
+      '  init --preset <intern|campus|experienced> --city <城市> --queries "<词1,词2>" [--city-code <code>] [--force]',
+      '  doctor [--port 9333] [--offline]',
+      '  status',
+      '  apply [--limit 20] [--dry-run] [--port 9333] [--tab <id>] [--output <file>]',
+      '  verify [--batch state/last-batch.json] [--scroll-passes 2] [--port 9333]',
+      '  send-intros [--messages state/intro-messages.json] [--pending-only] [--include-pending] [--dry-run]',
+      '  inbox [--scroll-passes 3] [--sync-rejections]',
+      '  sync-rejections [--scroll-passes 3]',
+      '  migrate',
+      '  lint-repo',
+      '  help'
+    ].join('\n')
+  );
+}
+
 async function main() {
-  const { command, opts } = parseArgs(process.argv.slice(2));
+  const rawArgs = process.argv.slice(2);
+  if (rawArgs.includes('--help') || rawArgs.includes('-h') || rawArgs[0] === 'help') {
+    cmdHelp();
+    return;
+  }
+  const { command, opts } = parseArgs(rawArgs);
   switch (command) {
     case 'launch':
       await cmdLaunch(opts);
@@ -978,11 +1143,14 @@ async function main() {
     case 'send-intros':
       await cmdSendIntros(opts);
       break;
+    case 'inbox':
+      await cmdInbox(opts);
+      break;
     case 'sync-rejections':
       await cmdSyncRejections(opts);
       break;
     default:
-      console.error('Unknown command. Valid: launch, init, doctor, status, migrate, apply, verify, send-intros, sync-rejections, lint-repo');
+      console.error('Unknown command. Valid: launch, init, doctor, status, migrate, apply, verify, send-intros, inbox, sync-rejections, lint-repo, help');
       process.exitCode = 1;
   }
 }

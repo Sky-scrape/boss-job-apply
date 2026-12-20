@@ -19,9 +19,10 @@ Never store phone numbers, email addresses, ID numbers, passwords, or cookies in
 ### 1. Card-level filtering (`evaluateCard`)
 
 Runs on search result cards (`li.job-card-box`) before opening the detail pane:
-- Excludes job IDs already recorded as `applied`, `verified`, `intro_queued`, `intro_sent`, `skipped`, or `rejected` in `state/boss.db`.
+- Excludes job IDs already recorded as `applied`, `verified`, `intro_queued`, `intro_sent`, `intro_failed`, `skipped`, or `rejected` in `state/boss.db`.
 - Deduplicates `company|title` within the same batch.
-- Skips companies listed in `skip_companies`.
+- When `allow_same_company_different_roles` is `false`, excludes companies already contacted or applied to in `state/boss.db` or earlier in the current batch.
+- Skips companies matching `skip_companies` (case-insensitive substring match).
 - Requires `title_must_contain` when non-empty (e.g. `"实习"` for internships; leave empty for full-time roles).
 - Rejects titles matching `negative_title_keywords`.
 - Requires at least one match in `positive_title_keywords` (when non-empty).
