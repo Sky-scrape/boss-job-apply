@@ -126,6 +126,22 @@ export async function assertBrowser(port = 9333, browserPreference = 'auto') {
   return version;
 }
 
+export function buildLaunchArgs({ profileDir, port = 9333, url = 'https://www.zhipin.com' }) {
+  return [
+    `--user-data-dir=${profileDir}`,
+    `--remote-debugging-port=${port}`,
+    '--disable-sync',
+    '--disable-extensions',
+    '--disable-features=CalculateNativeWinOcclusion',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--new-window',
+    url
+  ];
+}
+
 export async function launchBrowser({
   port = 9333,
   browser = 'auto',
@@ -147,16 +163,7 @@ export async function launchBrowser({
   const effectiveProfile = profileDir || path.join(os.homedir(), '.boss-job-apply-profile');
   fs.mkdirSync(effectiveProfile, { recursive: true });
 
-  const args = [
-    `--user-data-dir=${effectiveProfile}`,
-    `--remote-debugging-port=${port}`,
-    '--disable-sync',
-    '--disable-extensions',
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--new-window',
-    url
-  ];
+  const args = buildLaunchArgs({ profileDir: effectiveProfile, port, url });
 
   const child = spawn(bin.path, args, {
     detached: true,
@@ -369,6 +376,16 @@ export class CdpSession {
         this.off('Network.loadingFinished', onFinished);
       }
     };
+  }
+
+  async setFocusEmulation(enabled) {
+    if (!this.ws || this.closed) return false;
+    try {
+      await this.send('Emulation.setFocusEmulationEnabled', { enabled: Boolean(enabled) }, 5000);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async close() {

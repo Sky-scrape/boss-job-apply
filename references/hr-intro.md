@@ -43,7 +43,7 @@
    ```bash
    node scripts/boss_cli.mjs send-intros --messages state/intro-messages.json --dry-run
    ```
-3. 保持浏览器窗口**可见**，正式发送：
+3. 保持受控浏览器**不要最小化**且 BOSS 为当前标签页（通过 `launch` 启动的窗口已关闭遮挡降频并开启 CDP 焦点模拟，可被其他工作窗口遮挡在后台静默发送），正式发送：
    ```bash
    node scripts/boss_cli.mjs send-intros --messages state/intro-messages.json
    ```

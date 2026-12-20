@@ -15,7 +15,7 @@ import {
   extractJobIdFromHref,
   isRejectionMessage
 } from '../scripts/lib/boss.mjs';
-import { discoverBrowserBinary } from '../scripts/lib/cdp.mjs';
+import { buildLaunchArgs, discoverBrowserBinary } from '../scripts/lib/cdp.mjs';
 import {
   getDailyStatus,
   getKnownAppliedCompanies,
@@ -260,4 +260,11 @@ test('discoverBrowserBinary returns null or an existing file path', () => {
   if (bin) {
     assert.equal(fs.existsSync(bin.path), true);
   }
+});
+
+test('buildLaunchArgs disables native window occlusion and backgrounding', () => {
+  const args = buildLaunchArgs({ profileDir: '/tmp/profile', port: 9333, url: 'https://www.zhipin.com' });
+  assert.ok(args.includes('--disable-features=CalculateNativeWinOcclusion'));
+  assert.ok(args.includes('--disable-backgrounding-occluded-windows'));
+  assert.ok(args.includes('--disable-renderer-backgrounding'));
 });

@@ -812,6 +812,7 @@ async function cmdSendIntros(opts) {
 
     const conn = await connectBrowserSession(port, tab, { browser: browserPref });
     session = conn.session;
+    await session.setFocusEmulation(true);
 
     await session.navigate('https://www.zhipin.com/web/geek/chat', 2600);
     const block = await detectPageBlock(session);
@@ -941,7 +942,10 @@ async function cmdSendIntros(opts) {
     }
     console.log(`Sent=${sentCount} Attempted=${log.length} DryRun=${dryRun} StopReason=${stopReason}`);
   } finally {
-    if (session) await session.close();
+    if (session) {
+      await session.setFocusEmulation(false);
+      await session.close();
+    }
     db.close();
   }
 }
