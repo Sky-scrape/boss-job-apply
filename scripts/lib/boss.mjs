@@ -322,6 +322,31 @@ export async function fetchFriendList(session, { scrollPasses = 2 } = {}) {
   }
 }
 
+export function isConversationHeaderMatch(headerText, { company = '', recruiter = '', title = '' } = {}) {
+  const header = String(headerText || '').trim();
+  if (!header) return true;
+  const comp = String(company || '').trim();
+  const rec = String(recruiter || '').trim();
+  const titlePrefix = String(title || '').trim().slice(0, 6);
+
+  if (rec && !header.includes(rec)) {
+    if (!(titlePrefix && header.includes(titlePrefix))) {
+      return false;
+    }
+  }
+  if (comp && !header.includes(comp) && (!rec || !header.includes(rec))) {
+    return false;
+  }
+  return true;
+}
+
+export function sanitizeChatMessage(message) {
+  return String(message || '')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export async function selectConversationInChat(session, { company, recruiter, title }) {
   const clearSearchInput = async () => {
     await session.evaluate(`(() => {
@@ -330,6 +355,21 @@ export async function selectConversationInChat(session, { company, recruiter, ti
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
       if (setter) setter.call(input, '');
       else input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+  };
+
+  const searchInChat = async (keyword) => {
+    const kwLit = JSON.stringify(String(keyword || '').trim());
+    if (!keyword || !String(keyword).trim()) return false;
+    return session.evaluate(`(() => {
+      const input = document.querySelector('input.boss-search-input, input[placeholder*="搜索30天内"]');
+      if (!input) return false;
+      input.focus();
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      if (setter) setter.call(input, ${kwLit});
+      else input.value = ${kwLit};
       input.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
     })()`);
@@ -390,18 +430,16 @@ export async function selectConversationInChat(session, { company, recruiter, ti
   let usedSearch = false;
   let clicked = await findAndClick();
   if (!clicked && company) {
-    const compLit = JSON.stringify(String(company));
-    usedSearch = await session.evaluate(`(() => {
-      const input = document.querySelector('input.boss-search-input, input[placeholder*="搜索30天内"]');
-      if (!input) return false;
-      input.focus();
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
-      if (setter) setter.call(input, ${compLit});
-      else input.value = ${compLit};
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      return true;
-    })()`);
+    usedSearch = await searchInChat(company);
     if (usedSearch) {
+      await sleep(1100);
+      clicked = await findAndClick();
+    }
+  }
+  if (!clicked && recruiter) {
+    const searchedRecruiter = await searchInChat(recruiter);
+    if (searchedRecruiter) {
+      usedSearch = true;
       await sleep(1100);
       clicked = await findAndClick();
     }
@@ -426,7 +464,7 @@ export async function selectConversationInChat(session, { company, recruiter, ti
   if (!check?.hasInput) {
     return { opened: false, reason: 'CHAT_OPEN_FAILED' };
   }
-  if (check.headerText && recruiter && !check.headerText.includes(recruiter) && company && !check.headerText.includes(company)) {
+  if (!isConversationHeaderMatch(check.headerText, { company, recruiter, title })) {
     return { opened: false, reason: 'CONVERSATION_MISMATCH' };
   }
   return { opened: true, reason: '' };
@@ -450,6 +488,9 @@ export async function hasSentIntroMessage(session, message) {
 }
 
 export async function sendChatMessage(session, message) {
+  const cleanMessage = sanitizeChatMessage(message);
+  if (!cleanMessage) return { sent: false, status: 'EMPTY_MESSAGE' };
+
   const inputPos = await session.evaluate(`(() => {
     const input = document.querySelector('#chat-input');
     if (!input) return null;
@@ -505,7 +546,7 @@ export async function sendChatMessage(session, message) {
     windowsVirtualKeyCode: 8,
     nativeVirtualKeyCode: 8
   });
-  await session.send('Input.insertText', { text: String(message || '') });
+  await session.send('Input.insertText', { text: cleanMessage });
 
   await sleep(300);
   const insertState = await session.evaluate(`(() => {
@@ -536,7 +577,7 @@ export async function sendChatMessage(session, message) {
     nativeVirtualKeyCode: 13
   });
 
-  const snippetLit = JSON.stringify(String(message || '').slice(0, 16));
+  const snippetLit = JSON.stringify(cleanMessage.slice(0, 16));
   let acked = false;
   for (let i = 0; i < 5; i++) {
     await sleep(400);

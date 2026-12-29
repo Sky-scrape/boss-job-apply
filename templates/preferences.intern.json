@@ -4,7 +4,7 @@
   "city_code": "",
   "job_type": "实习",
   "title_must_contain": "实习",
-  "exclude_masters_only": true,
+  "exclude_masters_only": false,
   "enable_intern_flags": true,
   "daily_limit": 150,
   "safe_daily_limit": 145,
@@ -52,17 +52,11 @@
     "保险",
     "房产",
     "置业",
-    "招聘",
-    "HR",
     "行政",
     "主播",
-    "兼职",
-    "远程"
+    "兼职"
   ],
   "negative_jd_keywords": [
-    "仅限硕士",
-    "硕士及以上学历",
-    "研究生及以上",
     "无薪",
     "培训费",
     "押金",

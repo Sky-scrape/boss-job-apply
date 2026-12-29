@@ -36,7 +36,7 @@ When `state/preferences.json` or `state/profile.json` is missing:
    - `--preset`, `--city`, and `--queries` are all required; `init` never falls back to a default city or example search terms, and resets `positive_title_keywords` to `[]` so non-template job families are never silently filtered out.
    - Presets available under `templates/`: `intern`, `campus`, `experienced`.
    - For cities not in the built-in mapping, pass `--city-code <BOSS城市码>` explicitly; unknown city names fail with the supported list instead of silently defaulting.
-5. Write the sanitized resume evidence into `state/profile.json` (replacing the placeholder) and tailor `state/preferences.json` (`positive_title_keywords`, `negative_title_keywords`, `negative_jd_keywords`, `skip_companies`, `allow_same_company_different_roles`) to match the user's exact goals.
+5. Write the sanitized resume evidence into `state/profile.json` (replacing the placeholder) and tailor `state/preferences.json` (`positive_title_keywords`, `negative_title_keywords`, `negative_jd_keywords`, `skip_companies`, `allow_same_company_different_roles`; set `exclude_masters_only: true` and degree exclusions only if the candidate is an undergraduate).
 6. Run `node scripts/boss_cli.mjs doctor --offline` to validate configuration schemas (PII in `profile.json` such as phone/email/ID number fails validation).
 
 ## Guardrails
@@ -78,7 +78,7 @@ When `state/preferences.json` or `state/profile.json` is missing:
 
 ## CLI Commands
 
-Primary cross-platform CLI (requires Node.js >= 22.5, zero third-party npm dependencies):
+Primary cross-platform CLI (requires Node.js >= 22.5, zero third-party npm dependencies). Run commands from the skill root directory (or invoke `boss-job-apply` if linked globally via `npm link`):
 
 ```bash
 node scripts/boss_cli.mjs help
@@ -91,6 +91,7 @@ node scripts/boss_cli.mjs verify [--batch state/last-batch.json] [--scroll-passe
 node scripts/boss_cli.mjs send-intros [--messages state/intro-messages.json] [--pending-only] [--include-pending] [--dry-run]
 node scripts/boss_cli.mjs inbox [--scroll-passes 3] [--sync-rejections]
 node scripts/boss_cli.mjs sync-rejections [--scroll-passes 3]
+node scripts/boss_cli.mjs export [--format csv|json] [--output state/jobs-export.csv]
 node scripts/boss_cli.mjs lint-repo
 ```
 

@@ -16,7 +16,27 @@
 - Node.js `>= 22.5.0`（使用了内置 `node:sqlite` 与原生 `WebSocket`/`fetch`）
 - Microsoft Edge 或 Google Chrome（需在受控窗口内自行扫码/登录 BOSS 直聘）
 
-> 本工具不保存密码或 Cookie，不绕过验证码、滑块或平台风控。请合理控制投递频率并遵守平台使用规范。
+## 安装方式
+
+### 方式 A：作为 AI Agent Skill 安装（推荐）
+
+克隆到你使用的 Agent 技能目录（如 `~/.agents/skills/`、`~/.claude/skills/` 或工作区 `.cursor/skills/`）：
+
+```bash
+git clone https://github.com/Sky-scrape/boss-job-apply ~/.agents/skills/boss-job-apply
+```
+
+安装后，直接向你的 AI Agent 上传简历并说：
+> “用 boss-job-apply 帮我初始化上海的数据分析实习投递配置，先 dry-run 试跑 10 个岗位。”
+
+### 方式 B：作为独立 CLI 使用
+
+```bash
+git clone https://github.com/Sky-scrape/boss-job-apply
+cd boss-job-apply
+# 可选：全局链接 boss-job-apply 命令
+npm link
+```
 
 ## 快速开始
 
@@ -75,8 +95,9 @@ node scripts/boss_cli.mjs send-intros --pending-only
 # 5) 可选：扫描聊天列表，汇总 HR 约面试/要简历会话并同步拒信为 rejected
 node scripts/boss_cli.mjs inbox --sync-rejections
 
-# 6) 随时查看状态汇总或帮助
+# 6) 随时查看状态汇总、导出投递记录（CSV/JSON）或查看帮助
 node scripts/boss_cli.mjs status
+node scripts/boss_cli.mjs export --format csv
 node scripts/boss_cli.mjs --help
 ```
 
@@ -141,3 +162,9 @@ npm run lint-repo
 | `batch_size` / `roles_per_query` | 每批数量与每个搜索词最多选取数量 |
 | `daily_limit` / `safe_daily_limit` | 平台日上限（默认 150）与提前止损水位（默认 145） |
 | `circuit_breaker_threshold` | 连续失败达到该次数后自动熔断暂停（默认 5） |
+
+## 免责与合规声明
+
+- 本项目仅用于个人求职效率辅助与学习交流，**不保存密码或 Cookie，不绕过验证码、滑块或任何平台风控**。
+- 请合理控制投递频率，遵守目标招聘平台的服务条款与社区规范，禁止用于商业化群发或高频滥用。
+- 使用本项目产生的一切账号状态变化与合规责任均由使用者自行承担。

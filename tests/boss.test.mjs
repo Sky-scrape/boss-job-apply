@@ -13,10 +13,13 @@ import {
   evaluateCard,
   evaluateJd,
   extractJobIdFromHref,
-  isRejectionMessage
+  isConversationHeaderMatch,
+  isRejectionMessage,
+  sanitizeChatMessage
 } from '../scripts/lib/boss.mjs';
 import { buildLaunchArgs, discoverBrowserBinary } from '../scripts/lib/cdp.mjs';
 import {
+  countTodayUnverifiedApplied,
   getDailyStatus,
   getKnownAppliedCompanies,
   getKnownExcludedIds,
@@ -267,4 +270,100 @@ test('buildLaunchArgs disables native window occlusion and backgrounding', () =>
   assert.ok(args.includes('--disable-features=CalculateNativeWinOcclusion'));
   assert.ok(args.includes('--disable-backgrounding-occluded-windows'));
   assert.ok(args.includes('--disable-renderer-backgrounding'));
+});
+
+test('isConversationHeaderMatch blocks wrong recruiter at same company', () => {
+  assert.equal(
+    isConversationHeaderMatch('王女士 · 示例科技 · 数据分析实习生', {
+      company: '示例科技',
+      recruiter: '王女士',
+      title: '数据分析实习生'
+    }),
+    true
+  );
+  assert.equal(
+    isConversationHeaderMatch('张先生 · 示例科技 · 后端开发实习生', {
+      company: '示例科技',
+      recruiter: '王女士',
+      title: '数据分析实习生'
+    }),
+    false
+  );
+  assert.equal(
+    isConversationHeaderMatch('', { company: '示例科技', recruiter: '王女士', title: '数据分析实习生' }),
+    true
+  );
+});
+
+test('sanitizeChatMessage collapses newlines and repeated whitespace', () => {
+  assert.equal(sanitizeChatMessage('您好，\n我是候选人。\r\n\r\n期待沟通！'), '您好， 我是候选人。 期待沟通！');
+  assert.equal(sanitizeChatMessage('   '), '');
+});
+
+test('countTodayUnverifiedApplied counts today applied jobs and surfaces in getDailyStatus', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'boss-quota-'));
+  const db = openStore(path.join(tmpDir, 'test.db'));
+  try {
+    upsertJob(db, { job_id: 'a1', company: 'A', title: 'T1', status: 'applied' });
+    upsertJob(db, { job_id: 'a2', company: 'B', title: 'T2', status: 'applied' });
+    upsertJob(db, { job_id: 'v1', company: 'C', title: 'T3', status: 'verified' });
+    assert.equal(countTodayUnverifiedApplied(db), 2);
+    const daily = getDailyStatus(db);
+    assert.equal(daily.today_unverified_applied, 2);
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('intern template avoids overly opinionated defaults', () => {
+  const tpl = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '..', 'templates', 'preferences.intern.json'), 'utf8')
+  );
+  assert.equal(tpl.exclude_masters_only, false);
+  assert.equal(tpl.negative_title_keywords.includes('远程'), false);
+  assert.equal(tpl.negative_title_keywords.includes('HR'), false);
+  assert.equal(tpl.negative_jd_keywords.includes('仅限硕士'), false);
+});
+
+test('CLI export writes UTF-8 BOM CSV and JSON from state/boss.db', () => {
+  const cli = path.join(__dirname, '..', 'scripts', 'boss_cli.mjs');
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'boss-export-'));
+  try {
+    const db = openStore(path.join(stateDir, 'boss.db'));
+    upsertJob(db, {
+      job_id: 'exp_001',
+      company: '星辰科技',
+      title: '数据分析实习生',
+      recruiter: '王女士',
+      status: 'intro_sent',
+      intro_message: '您好，"测试"消息'
+    });
+    db.close();
+
+    const csvPath = path.join(stateDir, 'out.csv');
+    const resCsv = spawnSync(
+      process.execPath,
+      [cli, 'export', '--format', 'csv', '--output', csvPath],
+      { encoding: 'utf8', env: { ...process.env, BOSS_SKILL_STATE_DIR: stateDir } }
+    );
+    assert.equal(resCsv.status, 0, resCsv.stderr);
+    const csvText = fs.readFileSync(csvPath, 'utf8');
+    assert.ok(csvText.startsWith('\uFEFFjob_id,status,company'));
+    assert.ok(csvText.includes('星辰科技'));
+    assert.ok(csvText.includes('"您好，""测试""消息"'));
+
+    const jsonPath = path.join(stateDir, 'out.json');
+    const resJson = spawnSync(
+      process.execPath,
+      [cli, 'export', '--format', 'json', '--output', jsonPath],
+      { encoding: 'utf8', env: { ...process.env, BOSS_SKILL_STATE_DIR: stateDir } }
+    );
+    assert.equal(resJson.status, 0, resJson.stderr);
+    const exported = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+    assert.equal(exported.length, 1);
+    assert.equal(exported[0].job_id, 'exp_001');
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
 });

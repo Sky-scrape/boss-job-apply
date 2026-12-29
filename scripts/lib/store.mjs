@@ -340,12 +340,24 @@ export function migrateLegacyState(db) {
   return { importedApplied, importedSkipped, importedPending };
 }
 
+export function countTodayUnverifiedApplied(db, date = localDateString()) {
+  const parts = String(date || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return 0;
+  const start = new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+  const end = new Date(parts[0], parts[1] - 1, parts[2] + 1, 0, 0, 0, 0);
+  const row = db
+    .prepare("SELECT COUNT(*) AS cnt FROM jobs WHERE status = 'applied' AND created_at >= ? AND created_at < ?")
+    .get(start.toISOString(), end.toISOString());
+  return Number(row?.cnt || 0);
+}
+
 export function getDailyStatus(db, date = localDateString()) {
   const prefs = loadPreferences();
   const row = db.prepare('SELECT * FROM daily_stats WHERE date = ?').get(date);
   const totalConfirmed = db
     .prepare("SELECT COUNT(*) AS cnt FROM jobs WHERE status IN ('verified', 'intro_queued', 'intro_sent', 'intro_failed')")
     .get().cnt;
+  const unverifiedApplied = countTodayUnverifiedApplied(db, date);
 
   if (row) {
     return {
@@ -354,6 +366,7 @@ export function getDailyStatus(db, date = localDateString()) {
       safe_limit: row.safe_limit,
       account_total: row.account_total,
       skill_confirmed: row.skill_confirmed,
+      today_unverified_applied: unverifiedApplied,
       skill_tracked_confirmed: totalConfirmed,
       limit_reached: Boolean(row.limit_reached),
       note: row.note || '',
@@ -367,6 +380,7 @@ export function getDailyStatus(db, date = localDateString()) {
     safe_limit: Number(prefs.safe_daily_limit || 145),
     account_total: 0,
     skill_confirmed: 0,
+    today_unverified_applied: unverifiedApplied,
     skill_tracked_confirmed: totalConfirmed,
     limit_reached: false,
     note: '',

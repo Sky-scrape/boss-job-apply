@@ -5,6 +5,9 @@
   "type": "module",
   "private": false,
   "license": "MIT",
+  "bin": {
+    "boss-job-apply": "./scripts/boss_cli.mjs"
+  },
   "engines": {
     "node": ">=22.5.0"
   },

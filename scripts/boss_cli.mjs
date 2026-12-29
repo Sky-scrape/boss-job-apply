@@ -1,7 +1,17 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import {
+
+const [runtimeMajor, runtimeMinor] = process.versions.node.split('.').map(Number);
+if (runtimeMajor < 22 || (runtimeMajor === 22 && runtimeMinor < 5)) {
+  console.error(
+    `ERROR: boss-job-apply requires Node.js >= 22.5.0 (current: ${process.version}) ` +
+      'for built-in node:sqlite and WebSocket support. Please upgrade Node.js.'
+  );
+  process.exit(1);
+}
+
+const {
   CONFIRMED_BATCH_PATH,
   DB_PATH,
   INTRO_LOG_PATH,
@@ -30,8 +40,8 @@ import {
   validatePreferences,
   validateProfile,
   writeJson
-} from './lib/store.mjs';
-import {
+} = await import('./lib/store.mjs');
+const {
   assertBrowser,
   backoffDelayMs,
   connectBrowserSession,
@@ -39,8 +49,8 @@ import {
   jitterSleep,
   launchBrowser,
   listTargets
-} from './lib/cdp.mjs';
-import {
+} = await import('./lib/cdp.mjs');
+const {
   classifyConversationMessage,
   clickApplyButton,
   clickCardAndReadDetail,
@@ -54,7 +64,7 @@ import {
   scrollSearchList,
   selectConversationInChat,
   sendChatMessage
-} from './lib/boss.mjs';
+} = await import('./lib/boss.mjs');
 
 function parseArgs(argv) {
   const command = argv[0] || 'status';
@@ -349,9 +359,12 @@ async function cmdApply(opts) {
     migrateLegacyState(db);
     const daily = getDailyStatus(db, today);
     const safeLimit = Number(prefs.safe_daily_limit || Math.max(1, Number(prefs.daily_limit || 150) - 5));
+    const effectiveCount = Math.max(
+      daily.account_total,
+      daily.skill_confirmed + Number(daily.today_unverified_applied || 0)
+    );
 
     if (!dryRun) {
-      const effectiveCount = Math.max(daily.account_total, daily.skill_confirmed);
       if (daily.limit_reached || effectiveCount >= safeLimit) {
         const reason = daily.limit_reached
           ? `DAILY_LIMIT_REACHED (${daily.note || `${effectiveCount}/${daily.daily_limit}`})`
@@ -363,9 +376,7 @@ async function cmdApply(opts) {
       }
     }
 
-    const remainingBudget = dryRun
-      ? batchLimit
-      : Math.max(0, safeLimit - Math.max(daily.account_total, daily.skill_confirmed));
+    const remainingBudget = dryRun ? batchLimit : Math.max(0, safeLimit - effectiveCount);
     const effectiveLimit = Math.min(batchLimit, remainingBudget);
 
     const conn = await connectBrowserSession(port, tab, { browser: browserPref });
@@ -496,9 +507,6 @@ async function cmdApply(opts) {
             continue;
           }
 
-          seenKeys.add(evalRes.key);
-          knownExcludedIds.add(evalRes.jobId);
-          knownCompanies.add(evalRes.company.toLowerCase());
           consecutiveFailures = 0;
 
           const record = {
@@ -516,6 +524,9 @@ async function cmdApply(opts) {
           };
 
           if (dryRun) {
+            seenKeys.add(evalRes.key);
+            knownExcludedIds.add(evalRes.jobId);
+            knownCompanies.add(evalRes.company.toLowerCase());
             upsertJob(db, {
               job_id: evalRes.jobId,
               company: evalRes.company,
@@ -550,6 +561,9 @@ async function cmdApply(opts) {
           }
 
           if (applyRes.status === 'CLICKED') {
+            seenKeys.add(evalRes.key);
+            knownExcludedIds.add(evalRes.jobId);
+            knownCompanies.add(evalRes.company.toLowerCase());
             clickedCount++;
             querySelected++;
             upsertJob(db, {
@@ -577,6 +591,26 @@ async function cmdApply(opts) {
             } else {
               await jitterSleep(prefs.delay_min_ms, prefs.delay_max_ms);
             }
+          } else if (applyRes.status === 'ALREADY_CONTACTED') {
+            seenKeys.add(evalRes.key);
+            knownExcludedIds.add(evalRes.jobId);
+            knownCompanies.add(evalRes.company.toLowerCase());
+            filterStats.alreadyContacted++;
+            upsertJob(db, {
+              job_id: evalRes.jobId,
+              company: evalRes.company,
+              title: evalRes.title,
+              query,
+              href: evalRes.href,
+              salary: record.Salary,
+              recruiter: record.Recruiter,
+              recruiter_title: record.RecruiterTitle,
+              card_text: record.Text,
+              jd_text: record.JdText,
+              flags: record.Flags,
+              status: 'verified'
+            });
+            console.log(`ALREADY_CONTACTED\t${record.Company}\t${record.Title}`);
           } else {
             consecutiveFailures++;
             console.log(`${record.Company}\t${record.Title}\t${applyRes.status}`);
@@ -1088,6 +1122,63 @@ async function cmdInbox(opts) {
   }
 }
 
+function csvCell(value) {
+  const s = String(value ?? '');
+  if (/[",\r\n]/.test(s)) {
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+  return s;
+}
+
+async function cmdExport(opts) {
+  const format = String(opts.format || 'csv').toLowerCase();
+  if (!['csv', 'json'].includes(format)) {
+    throw new Error(`Unsupported export format "${format}". Use csv or json.`);
+  }
+  const statusFilter = String(opts.status || '').trim();
+  const defaultExt = format === 'json' ? 'json' : 'csv';
+  const outputFile = opts.output
+    ? path.resolve(opts.output)
+    : path.join(STATE_DIR, `jobs-export.${defaultExt}`);
+
+  const db = openStore();
+  try {
+    migrateLegacyState(db);
+    const rows = statusFilter
+      ? db.prepare('SELECT * FROM jobs WHERE status = ? ORDER BY updated_at DESC').all(statusFilter)
+      : db.prepare('SELECT * FROM jobs ORDER BY updated_at DESC').all();
+
+    fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+    if (format === 'json') {
+      writeJson(outputFile, rows);
+    } else {
+      const headers = [
+        'job_id',
+        'status',
+        'company',
+        'title',
+        'salary',
+        'recruiter',
+        'query',
+        'skip_reason',
+        'intro_sent_at',
+        'intro_message',
+        'href',
+        'created_at',
+        'updated_at'
+      ];
+      const lines = [headers.join(',')];
+      for (const r of rows) {
+        lines.push(headers.map((h) => csvCell(r[h])).join(','));
+      }
+      fs.writeFileSync(outputFile, '\uFEFF' + lines.join('\n') + '\n', 'utf8');
+    }
+    console.log(JSON.stringify({ ok: true, format, count: rows.length, outputFile }, null, 2));
+  } finally {
+    db.close();
+  }
+}
+
 function cmdHelp() {
   console.log(
     [
@@ -1105,6 +1196,7 @@ function cmdHelp() {
       '  send-intros [--messages state/intro-messages.json] [--pending-only] [--include-pending] [--dry-run]',
       '  inbox [--scroll-passes 3] [--sync-rejections]',
       '  sync-rejections [--scroll-passes 3]',
+      '  export [--format csv|json] [--status <status>] [--output <file>]',
       '  migrate',
       '  lint-repo',
       '  help'
@@ -1153,8 +1245,11 @@ async function main() {
     case 'sync-rejections':
       await cmdSyncRejections(opts);
       break;
+    case 'export':
+      await cmdExport(opts);
+      break;
     default:
-      console.error('Unknown command. Valid: launch, init, doctor, status, migrate, apply, verify, send-intros, inbox, sync-rejections, lint-repo, help');
+      console.error('Unknown command. Valid: launch, init, doctor, status, migrate, apply, verify, send-intros, inbox, sync-rejections, export, lint-repo, help');
       process.exitCode = 1;
   }
 }
