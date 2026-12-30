@@ -5,10 +5,11 @@
 ## 核心特性
 
 - **零第三方依赖 & 跨平台**：仅需 Node.js >= 22.5，支持 Windows / macOS / Linux，可自动探测并拉起 Microsoft Edge 或 Google Chrome 调试会话。
-- **SQLite 单库状态机（`state/boss.db`）**：统一追踪 `discovered → applied → verified → intro_queued → intro_sent` 与 `skipped / rejected` 状态，彻底杜绝重复投递和重复发招呼语。
+- **SQLite 单库状态机（`state/boss.db`）**：统一追踪 `discovered → applied → verified → intro_queued → intro_sent` 与 `skipped / rejected / intro_failed` 状态，彻底杜绝重复投递和重复发招呼语。
 - **单轮遍历 + 投前 JD 过滤**：每个关键词单次导航并支持自动滚动加载，当场抓取完整 JD 与招聘者姓名，先过滤再点击“立即沟通”。
 - **接口级真实送达核验**：通过监听 `/wapi/zprelation/friend/getGeekFriendList.json` 确认实际进入会话列表的岗位 ID，而不是盲信前端按钮提示。
 - **工业级防风控保护**：安全水位提前止损（默认 `145/150`）、随机抖动延迟、周期长休、连续失败指数退避与熔断器（Circuit Breaker），以及滑块/登录态/每日上限实时拦截。
+- **后台静默发消息 & 送信去重**：`launch` 关闭窗口遮挡降频并在 `send-intros` 期间启用 CDP 焦点模拟，浏览器可放在其他窗口后运行（不最小化且 BOSS 为当前标签页即可）；不会抢系统焦点，触发 `CHAT_HIDDEN` 时直接暂停且不消耗重试次数；发送前检查当前会话历史并自动跳过已发相同文案（`SKIP_ALREADY_IN_CHAT`）。
 - **隐私与仓库隔离**：个人配置、简历证据与数据库全部存放在被 `.gitignore` 忽略的 `state/` 目录（支持环境变量 `BOSS_SKILL_STATE_DIR` 外置），内置 `lint-repo` 防泄露扫描与离线单元测试。
 
 ## 环境要求
@@ -51,12 +52,13 @@ node scripts/boss_cli.mjs init --preset intern --city "<目标城市>" --queries
 ```
 
 - `--preset`、`--city`、`--queries` 均为必填；城市不在内置映射表中时需额外传 `--city-code <BOSS城市码>`，未知城市会直接报错而不会回退到北京。
+- `init` 会根据 `--queries` 自动派生 `target_role_families` 并清空模板原有的 `positive_title_keywords`，避免误筛非模板岗位方向。
 
 该命令会在 `state/` 下生成：
 - `state/preferences.json`：城市、搜索词、正负向关键词、JD 排除词、批大小与安全日限额。
 - `state/profile.json`：脱敏简历证据（不含手机号/邮箱），由上传的简历提取，用于生成岗位定制介绍。
 
-然后运行离线体检确认配置格式和浏览器可执行文件：
+然后运行离线体检确认配置格式和浏览器可执行文件（若 `profile.json` 含手机号、邮箱或身份证等 PII 会硬报错拦截）：
 
 ```bash
 node scripts/boss_cli.mjs doctor --offline
@@ -87,9 +89,10 @@ node scripts/boss_cli.mjs apply --limit 20
 node scripts/boss_cli.mjs verify --batch state/last-batch.json
 
 # 4) 根据 confirmed-batch.json 与 profile.json 生成 state/intro-messages.json 后发送定制介绍
+#    浏览器不要最小化且保持 BOSS 为当前标签页即可在后台静默发送；发送前会自动跳过已发相同文案
 node scripts/boss_cli.mjs send-intros --messages state/intro-messages.json --dry-run
 node scripts/boss_cli.mjs send-intros --messages state/intro-messages.json
-# 仅补发历史 pending 队列：
+# 仅补发历史 pending 队列（也可配合 --include-pending 一并处理）：
 node scripts/boss_cli.mjs send-intros --pending-only
 
 # 5) 可选：扫描聊天列表，汇总 HR 约面试/要简历会话并同步拒信为 rejected
@@ -120,6 +123,9 @@ boss-job-apply/
 ├── package.json
 ├── LICENSE
 ├── .gitignore                    # 默认忽略 state/ 与本地数据库
+├── .github/
+│   └── workflows/
+│       └── ci.yml                # GitHub Actions CI（ubuntu/windows 自动跑测试与 lint-repo）
 ├── templates/                    # 通用配置预设与简历模板（无个人隐私）
 │   ├── preferences.intern.json
 │   ├── preferences.campus.json
@@ -168,6 +174,9 @@ npm run lint-repo
 | `positive_title_keywords` / `negative_title_keywords` | 标题正向命中词与负向排除词 |
 | `negative_jd_keywords` | 投前根据完整 JD 正文触发的硬过滤词 |
 | `skip_companies` | 不投递的公司名单 |
+| `allow_same_company_different_roles` | 是否允许同公司不同岗位投递（用于公司级去重控制） |
+| `target_role_families` | 目标岗位族（`init` 根据 `--queries` 自动派生） |
+| `max_intro_retries` | 招呼语非环境类失败最大重试次数（默认 `3`，超限转入 `intro_failed`） |
 | `batch_size` / `roles_per_query` | 每批数量与每个搜索词最多选取数量 |
 | `daily_limit` / `safe_daily_limit` | 平台日上限（默认 150）与提前止损水位（默认 145） |
 | `circuit_breaker_threshold` | 连续失败达到该次数后自动熔断暂停（默认 5） |
