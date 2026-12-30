@@ -103,6 +103,14 @@ node scripts/boss_cli.mjs --help
 
 Windows 用户也可继续使用 `scripts/` 下的兼容封装（`doctor.ps1`、`apply_dynamic.ps1`、`verify_delivered.ps1`、`send_intro_messages.ps1`）。
 
+## 简历模板下载
+
+仓库内置了一份简洁的单页通用中文简历模板（Word `.docx` 格式，仅含占位符），可直接下载后使用 Microsoft Word / WPS 编辑（右键证件照占位框 →「更改图片」即可替换头像）：
+
+- **直接下载**：[resume-template.docx](https://github.com/Sky-scrape/boss-job-apply/raw/main/templates/resume-template.docx)
+- **查看文件**：[templates/resume-template.docx](templates/resume-template.docx)
+- **包含模块**：基本信息与证件照框、教育经历、实习经历、项目经历、科研经历、个人技能
+
 ## 目录结构
 
 ```text
@@ -116,7 +124,8 @@ boss-job-apply/
 │   ├── preferences.intern.json
 │   ├── preferences.campus.json
 │   ├── preferences.experienced.json
-│   └── profile.example.json
+│   ├── profile.example.json
+│   └── resume-template.docx      # 单页通用中文简历模板（Word）
 ├── references/
 │   ├── boss-workflow.md          # CDP 调试、DOM 选择器与排障说明
 │   ├── job-matching.md           # 匹配与过滤规则说明
