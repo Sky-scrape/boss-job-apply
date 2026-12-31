@@ -2,6 +2,10 @@
 
 一个用于 **BOSS直聘（zhipin.com）** 批量投递的跨平台 AI Agent Skill（零第三方 npm 依赖，基于 Node.js 原生 `WebSocket` CDP + `node:sqlite`）：在用户真实登录的浏览器中完成岗位搜索、完整 JD 预筛、批量发起沟通、会话列表接口核验、个性化招呼语生成与发送，以及全生命周期防重与风控止损。
 
+## 运行流程总览
+
+![BOSS直聘 智能投递助手运行流程](assets/workflow.jpg)
+
 ## 核心特性
 
 - **零第三方依赖 & 跨平台**：仅需 Node.js >= 22.5，支持 Windows / macOS / Linux，可自动探测并拉起 Microsoft Edge 或 Google Chrome 调试会话。
@@ -126,6 +130,8 @@ boss-job-apply/
 ├── .github/
 │   └── workflows/
 │       └── ci.yml                # GitHub Actions CI（ubuntu/windows 自动跑测试与 lint-repo）
+├── assets/
+│   └── workflow.jpg              # 项目运行流程图
 ├── templates/                    # 通用配置预设与简历模板（无个人隐私）
 │   ├── preferences.intern.json
 │   ├── preferences.campus.json
